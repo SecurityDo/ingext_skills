@@ -1,6 +1,6 @@
 ---
 name: setup-aws-cloudwatch
-version: 1.0.0
+version: 1.0.1
 description: >-
   End-to-end setup of a CloudWatch Logs log group import into Fluency / Ingext in real time:
   subscription filter -> Amazon Data Firehose -> S3 bucket -> S3 "new object" notification -> SQS ->
@@ -211,7 +211,7 @@ and parameter names, and `list_connectors` to avoid a duplicate.
 | Log group holds | Connector (displayName / name) | Why |
 |---|---|---|
 | EKS control plane (`/aws/eks/<cluster>/cluster`) | "Amazon EKS control plane (CloudWatch Logs)" / `AWSEKSCloudWatch` | parses audit + authenticator logs, feeds the EKS detection rules. Use **setup-aws-eks-log**. |
-| AWS WAF logs (`aws-waf-logs-*`) | "AWS WAF (CloudWatch Logs)" / `AWSWAFCloudWatch` | parses WAF records, feeds the WAF rules |
+| AWS WAF logs (`aws-waf-logs-*`) | "AWS WAF (CloudWatch Logs)" / `AWSWAFCloudWatch` | parses WAF records, feeds the WAF rules. See **setup-aws-waf** (it also covers WAF straight to S3, without CloudWatch). |
 | anything else | "CloudWatch LogGroup" / `AWSCloudWatchLogGroupS3` | stores the log events (`@message`, `@logGroup`, `@logStream`) for search and KQL; no detection rules read it |
 
 Call `create_connector` with every parameter the template defines (see **add-connector** for the

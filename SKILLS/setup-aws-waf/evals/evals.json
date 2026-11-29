@@ -1,0 +1,47 @@
+{
+  "skill_name": "setup-aws-waf",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "We have a regional WAF web ACL on our ALB in af-south-1 with logging turned off. Set up Ingext to import its logs.",
+      "expected_output": "Path A: get_account_podrole, customer deploys IngextAWSWAFS3Logging.yaml in af-south-1 with WebACLArn, BucketSuffix, AccessMode=role, PodRoleARN; then add_assumed_role + test_assumed_role with the RoleARN output, and create_connector for AWS WAF (S3 notification) / AWSWAFS3 with Region, SQS_URL=QueueURL, AWS_Role=displayName, index AWSWAF; verify with lake_search on AWSWAF after sending traffic.",
+      "files": [],
+      "expectations": [
+        "Chooses the direct-to-S3 path with IngextAWSWAFS3Logging.yaml in the web ACL's region",
+        "Installs AWSWAFS3, not the plain AWS WAF bucket-listing connector",
+        "Registers and tests the role before installing",
+        "Mentions WAF only writes logs when the web ACL gets traffic"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Our WAF already logs to the CloudWatch group aws-waf-logs-shop and the team uses Logs Insights on it. How do we get it into Fluency?",
+      "expected_output": "Path B: keep the CloudWatch destination, run the setup-aws-cloudwatch runbook on aws-waf-logs-shop (Firehose, cloudwatch/NAME/ prefix, IngextS3SqsNotification), and install AWS WAF (CloudWatch Logs) / AWSWAFCloudWatch; warns that switching to S3 would stop the CloudWatch group receiving logs.",
+      "files": [],
+      "expectations": [
+        "Keeps CloudWatch as the destination and uses setup-aws-cloudwatch",
+        "Installs AWSWAFCloudWatch, not the generic CloudWatch LogGroup connector",
+        "Explains a web ACL has one logging destination"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Our web ACL protects a CloudFront distribution. Which region do we deploy the WAF stack in?",
+      "expected_output": "us-east-1: CloudFront web ACLs are global and log from us-east-1, so the stack, bucket and queue are in us-east-1 and the connector Region is us-east-1.",
+      "files": [],
+      "expectations": [
+        "Answers us-east-1 for stack, bucket, queue and connector Region"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "We want last month's WAF logs too; they are in CloudWatch.",
+      "expected_output": "Export the log group to S3 for the range, then install the AWS WAF (bucket listing) connector with bucket, prefix and begin/end on a separate index from the live connector, and remove it after the load.",
+      "files": [],
+      "expectations": [
+        "Uses CloudWatch Export to S3 and the AWSWAF bucket-listing connector",
+        "Notes two connectors cannot share an index"
+      ]
+    }
+  ]
+}

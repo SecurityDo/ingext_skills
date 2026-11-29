@@ -1,0 +1,306 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Ingext AWS WAF log import (vers. 2026-11-27): create an aws-waf-logs-* S3
+  bucket, turn on WAF logging from one web ACL to it, notify an SQS queue for
+  every new log file, and grant Ingext read access to the queue and the logs,
+  either through a cross-account IAM role (recommended) or an IAM user with an
+  access key. Deploy the stack in the web ACL's region (us-east-1 for a
+  CloudFront web ACL).
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: "WAF logging" }
+        Parameters: [WebACLArn, BucketSuffix, RetentionDays, RedactAuthHeaders]
+      - Label: { default: "Queue" }
+        Parameters: [SQSQueueName]
+      - Label: { default: "Ingext access" }
+        Parameters: [AccessMode, PodRoleARN, IAMRole, ExternalID, IAMUser]
+
+Parameters:
+
+  WebACLArn:
+    Type: String
+    Default: ""
+    Description: >-
+      ARN of the WAFv2 web ACL to log (arn:aws:wafv2:<region>:<account>:regional/webacl/<name>/<id>).
+      Leave empty to create the bucket and queue only and turn on logging yourself.
+      A web ACL has a single logging destination: setting it here replaces any
+      existing CloudWatch Logs or Firehose destination.
+
+  BucketSuffix:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]{1,44}[a-z0-9]$"
+    Description: >-
+      Suffix of the new bucket name. The bucket is named aws-waf-logs-<suffix>
+      (WAF requires the aws-waf-logs- prefix). Lower case, digits, dots and dashes,
+      globally unique, e.g. mycompany-prod-af-south-1.
+
+  RetentionDays:
+    Type: Number
+    Default: 30
+    MinValue: 1
+    Description: Days to keep WAF log files in the bucket (Ingext keeps its own copy).
+
+  RedactAuthHeaders:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      Redact the Authorization and Cookie request headers in the WAF logs, so
+      session tokens are never written to the bucket.
+
+  SQSQueueName:
+    Type: String
+    Default: ingext-waf-logs
+    Description: Name of the SQS queue that receives the S3 object-created notifications.
+
+  AccessMode:
+    Type: String
+    Default: role
+    AllowedValues: [role, accesskey]
+    Description: >-
+      role: create (or extend) an IAM role that Ingext assumes (recommended).
+      accesskey: create an IAM user and access key for Ingext.
+
+  PodRoleARN:
+    Type: String
+    Default: ""
+    Description: >-
+      role mode: the Ingext pod role ARN shown in Configuration > AWS Roles > Setup Role.
+      Leave empty to attach the read policy to an existing role named by IAMRole
+      (for example the role already used for CloudTrail).
+
+  IAMRole:
+    Type: String
+    Default: ingextWAFLogsRole
+    Description: >-
+      role mode: name of the role to create (PodRoleARN set) or of the existing role
+      to extend (PodRoleARN empty).
+
+  ExternalID:
+    Type: String
+    Default: ""
+    Description: "role mode: External ID for the STS AssumeRole call (optional, recommended)."
+
+  IAMUser:
+    Type: String
+    Default: ingext-waf-logs
+    Description: "accesskey mode: name of the IAM user to create."
+
+Conditions:
+  HasWebACL: !Not [!Equals [!Ref WebACLArn, ""]]
+  Redact: !Equals [!Ref RedactAuthHeaders, "true"]
+  RoleMode: !Equals [!Ref AccessMode, role]
+  KeyMode: !Equals [!Ref AccessMode, accesskey]
+  CreateRole: !And [!Condition RoleMode, !Not [!Equals [!Ref PodRoleARN, ""]]]
+  ExtendRole: !And [!Condition RoleMode, !Equals [!Ref PodRoleARN, ""]]
+  HasExternalID: !Not [!Equals [!Ref ExternalID, ""]]
+
+Resources:
+
+  # ---------------------------------------------------------------------------
+  # Queue for S3 object-created notifications
+  # ---------------------------------------------------------------------------
+  LogQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Ref SQSQueueName
+      MessageRetentionPeriod: 1209600   # 14 days, so an Ingext outage loses nothing
+      SqsManagedSseEnabled: true
+
+  LogQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref LogQueue]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowS3SendMessage
+            Effect: Allow
+            Principal: { Service: s3.amazonaws.com }
+            Action: sqs:SendMessage
+            Resource: !GetAtt LogQueue.Arn
+            Condition:
+              ArnLike:
+                aws:SourceArn: !Sub "arn:aws:s3:::aws-waf-logs-${BucketSuffix}"
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  # ---------------------------------------------------------------------------
+  # Log bucket. WAF writes gzipped JSON lines under
+  # AWSLogs/<account>/WAFLogs/<region>/<web-acl>/YYYY/MM/DD/HH/mm/.
+  # ---------------------------------------------------------------------------
+  LogBucket:
+    Type: AWS::S3::Bucket
+    DependsOn: LogQueuePolicy   # S3 checks the queue accepts messages when the notification is set
+    Properties:
+      BucketName: !Sub "aws-waf-logs-${BucketSuffix}"
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }   # SSE-S3; SSE-KMS would block reads
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireWAFLogs
+            Status: Enabled
+            ExpirationInDays: !Ref RetentionDays
+      NotificationConfiguration:
+        QueueConfigurations:
+          - Event: s3:ObjectCreated:*
+            Queue: !GetAtt LogQueue.Arn
+            Filter:
+              S3Key:
+                Rules:
+                  - { Name: prefix, Value: AWSLogs/ }
+
+  LogBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref LogBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AWSLogDeliveryWrite
+            Effect: Allow
+            Principal: { Service: delivery.logs.amazonaws.com }
+            Action: s3:PutObject
+            Resource: !Sub "arn:aws:s3:::${LogBucket}/AWSLogs/${AWS::AccountId}/*"
+            Condition:
+              StringEquals:
+                s3:x-amz-acl: bucket-owner-full-control
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:*"
+          - Sid: AWSLogDeliveryAclCheck
+            Effect: Allow
+            Principal: { Service: delivery.logs.amazonaws.com }
+            Action: s3:GetBucketAcl
+            Resource: !GetAtt LogBucket.Arn
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:*"
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt LogBucket.Arn
+              - !Sub "${LogBucket.Arn}/*"
+            Condition:
+              Bool: { aws:SecureTransport: "false" }
+
+  # ---------------------------------------------------------------------------
+  # Turn on WAF logging from the web ACL to the bucket
+  # ---------------------------------------------------------------------------
+  WAFLogging:
+    Type: AWS::WAFv2::LoggingConfiguration
+    Condition: HasWebACL
+    DependsOn: LogBucketPolicy
+    Properties:
+      ResourceArn: !Ref WebACLArn
+      LogDestinationConfigs:
+        - !GetAtt LogBucket.Arn
+      RedactedFields: !If
+        - Redact
+        - - SingleHeader: { Name: authorization }
+          - SingleHeader: { Name: cookie }
+        - !Ref AWS::NoValue
+
+  # ---------------------------------------------------------------------------
+  # Ingext read access: queue + log objects
+  # ---------------------------------------------------------------------------
+  ReadPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Ingext read access to the WAF log queue and bucket
+      Roles: !If [ExtendRole, [!Ref IAMRole], !Ref AWS::NoValue]
+      Users: !If [KeyMode, [!Ref IngextUser], !Ref AWS::NoValue]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: SqsConsume
+            Effect: Allow
+            Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueUrl, sqs:GetQueueAttributes]
+            Resource: !GetAtt LogQueue.Arn
+          - Sid: S3List
+            Effect: Allow
+            Action: s3:ListBucket
+            Resource: !GetAtt LogBucket.Arn
+          - Sid: S3Read
+            Effect: Allow
+            Action: s3:GetObject
+            Resource: !Sub "${LogBucket.Arn}/AWSLogs/*"
+
+  IngextRole:
+    Type: AWS::IAM::Role
+    Condition: CreateRole
+    Properties:
+      RoleName: !Ref IAMRole
+      Description: Role for Ingext to read AWS WAF logs
+      ManagedPolicyArns: [!Ref ReadPolicy]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        # sts:TagSession is a separate statement without the ExternalId condition:
+        # EKS Pod Identity forwards transitive session tags on the chained AssumeRole.
+        Statement: !If
+          - HasExternalID
+          - - Sid: AssumeWithExternalId
+              Effect: Allow
+              Principal: { AWS: !Ref PodRoleARN }
+              Action: sts:AssumeRole
+              Condition:
+                StringEquals: { sts:ExternalId: !Ref ExternalID }
+            - Sid: TagSessionForChainedAssume
+              Effect: Allow
+              Principal: { AWS: !Ref PodRoleARN }
+              Action: sts:TagSession
+          - - Effect: Allow
+              Principal: { AWS: !Ref PodRoleARN }
+              Action: [sts:AssumeRole, sts:TagSession]
+
+  IngextUser:
+    Type: AWS::IAM::User
+    Condition: KeyMode
+    Properties:
+      UserName: !Ref IAMUser
+
+  IngextUserKey:
+    Type: AWS::IAM::AccessKey
+    Condition: KeyMode
+    Properties:
+      UserName: !Ref IngextUser
+
+Outputs:
+  BucketName:
+    Description: WAF log bucket
+    Value: !Ref LogBucket
+  QueueURL:
+    Description: SQS queue URL (enter in Ingext as "SQS notification queue url")
+    Value: !Ref LogQueue
+  Region:
+    Description: Region to select in Ingext
+    Value: !Ref AWS::Region
+  RoleARN:
+    Condition: RoleMode
+    Description: Role for Ingext to assume (register it in Configuration > AWS Roles)
+    Value: !If
+      - CreateRole
+      - !GetAtt IngextRole.Arn
+      - !Sub "arn:aws:iam::${AWS::AccountId}:role/${IAMRole}"
+  AccessKey:
+    Condition: KeyMode
+    Description: IAM access key for Ingext
+    Value: !Ref IngextUserKey
+  SecretKey:
+    Condition: KeyMode
+    Description: IAM access secret for Ingext (shown once; store it in Ingext and nowhere else)
+    Value: !GetAtt IngextUserKey.SecretAccessKey

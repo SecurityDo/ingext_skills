@@ -15,7 +15,7 @@ datalake, running a report, investigating a user, checking site health, and more
 - Change history is in [`release_notes/`](./release_notes).
 
 Each skill is versioned independently in its `SKILL.md` frontmatter. The inventory below
-lists all **56 skills** across `SKILLS/` and `reports/`, with the version, source and
+lists all **57 skills** across `SKILLS/` and `reports/`, with the version, source and
 matching downloadable package. Packages are ZIP archives with a `.skill` extension.
 
 ## Installation
@@ -227,8 +227,9 @@ in both source and archives; it does not check that their full file contents mat
 | [eventwatch-rule](#eventwatch-rule) | 1.1.1 | [Source](./SKILLS/eventwatch-rule) | [Download](./cowork/eventwatch-rule.skill) | Create, test, threshold and deploy an EventWatch behavior / aggregation rule |
 | [parser-rule](#parser-rule) | 1.1.0 | [Source](./SKILLS/parser-rule) | [Download](./cowork/parser-rule.skill) | Create, test, deploy and release a parser rule: a registered rule matched in FPL, emitting into CorrelationService |
 | [setup-aws-cloudtrail-connector](#setup-aws-cloudtrail-connector) | 1.0.0 | [Source](./SKILLS/setup-aws-cloudtrail-connector) | [Download](./cowork/setup-aws-cloudtrail-connector.skill) | Set up the AWS CloudTrail connector: S3 → SQS notification, cross-account role, real-time import |
-| [setup-aws-cloudwatch](#setup-aws-cloudwatch) | 1.0.0 | [Source](./SKILLS/setup-aws-cloudwatch) | [Download](./cowork/setup-aws-cloudwatch.skill) | Import a CloudWatch Logs log group in real time: subscription filter → Firehose → S3 → SQS → connector |
+| [setup-aws-cloudwatch](#setup-aws-cloudwatch) | 1.0.1 | [Source](./SKILLS/setup-aws-cloudwatch) | [Download](./cowork/setup-aws-cloudwatch.skill) | Import a CloudWatch Logs log group in real time: subscription filter → Firehose → S3 → SQS → connector |
 | [setup-aws-eks-log](#setup-aws-eks-log) | 1.0.0 | [Source](./SKILLS/setup-aws-eks-log) | [Download](./cowork/setup-aws-eks-log.skill) | Import EKS control-plane audit and authenticator logs and turn on the EKS detection rules |
+| [setup-aws-waf](#setup-aws-waf) | 1.0.0 | [Source](./SKILLS/setup-aws-waf) | [Download](./cowork/setup-aws-waf.skill) | Import AWS WAF web ACL logs: straight to S3 with one stack, or from an existing CloudWatch log group |
 | [setup-aws-guardduty-connector](#setup-aws-guardduty-connector) | 1.0.0 | [Source](./SKILLS/setup-aws-guardduty-connector) | [Download](./cowork/setup-aws-guardduty-connector.skill) | Set up the Amazon GuardDuty connector: assume-role, per-region detector check, API poll |
 | [create-ingext-audit-app](#create-ingext-audit-app) | 1.0.0 | [Source](./SKILLS/create-ingext-audit-app) | [Download](./cowork/create-ingext-audit-app.skill) | Guide an Entra admin to register the `ingext-audit` app (Graph + O365 audit import) |
 | [create-ingext-audit-app-azcli](#create-ingext-audit-app-azcli) | 1.0.0 | [Source](./SKILLS/create-ingext-audit-app-azcli) | [Download](./cowork/create-ingext-audit-app-azcli.skill) | az CLI variant of `create-ingext-audit-app`: cowork can run it directly when the operator is the tenant's Global Admin |
@@ -997,6 +998,21 @@ which EKS detections come from CloudTrail instead, expected volume, and failure 
 - "monitor our EKS cluster prod in us-east-2 with Ingext"
 - "send Kubernetes audit logs from EKS to Fluency"
 - "we only see authenticator records, no audit events"
+
+### setup-aws-waf
+
+**AWS WAF (WAFv2) web ACL traffic logs** into Fluency / Ingext. Path A sends WAF logs straight to S3:
+one bundled stack (`IngextAWSWAFS3Logging`) creates the `aws-waf-logs-*` bucket, turns on logging with
+the Authorization and Cookie headers redacted, adds the SQS queue and notification, and grants read
+access through a role or an access key; then the "AWS WAF (S3 notification)" connector. Path B keeps an
+existing CloudWatch Logs destination and runs **setup-aws-cloudwatch** with the "AWS WAF (CloudWatch
+Logs)" connector. Covers choosing the path (one log destination per web ACL), CloudFront in us-east-1,
+importing past logs with the "AWS WAF" bucket-listing connector, verification and failure modes.
+
+**Try:**
+- "import the logs of our WAF web ACL in af-south-1 into Ingext"
+- "our WAF logs to CloudWatch, can Fluency read them?"
+- "load last month's WAF logs too"
 
 ### setup-aws-guardduty-connector
 
