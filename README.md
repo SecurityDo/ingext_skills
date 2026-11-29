@@ -230,6 +230,8 @@ in both source and archives; it does not check that their full file contents mat
 | [setup-aws-cloudwatch](#setup-aws-cloudwatch) | 1.0.1 | [Source](./SKILLS/setup-aws-cloudwatch) | [Download](./cowork/setup-aws-cloudwatch.skill) | Import a CloudWatch Logs log group in real time: subscription filter → Firehose → S3 → SQS → connector |
 | [setup-aws-eks-log](#setup-aws-eks-log) | 1.0.0 | [Source](./SKILLS/setup-aws-eks-log) | [Download](./cowork/setup-aws-eks-log.skill) | Import EKS control-plane audit and authenticator logs and turn on the EKS detection rules |
 | [setup-aws-waf](#setup-aws-waf) | 1.0.0 | [Source](./SKILLS/setup-aws-waf) | [Download](./cowork/setup-aws-waf.skill) | Import AWS WAF web ACL logs: straight to S3 with one stack, or from an existing CloudWatch log group |
+| [setup-aisoc-notifications](#setup-aisoc-notifications) | 1.0.0 | [Source](./SKILLS/setup-aisoc-notifications) | [Download](./cowork/setup-aisoc-notifications.skill) | AISOC incident notifications to Email, Slack or Teams, for a provider (all customers) or a direct customer |
+| [setup-entra-response](#setup-entra-response) | 1.0.0 | [Source](./SKILLS/setup-entra-response) | [Download](./cowork/setup-entra-response.skill) | Optional AISOC response actions on Entra ID: the Ingext AISOC Response app, block group and CA policy, then the Fluency integration and self-test |
 | [setup-aws-guardduty-connector](#setup-aws-guardduty-connector) | 1.0.0 | [Source](./SKILLS/setup-aws-guardduty-connector) | [Download](./cowork/setup-aws-guardduty-connector.skill) | Set up the Amazon GuardDuty connector: assume-role, per-region detector check, API poll |
 | [create-ingext-audit-app](#create-ingext-audit-app) | 1.0.0 | [Source](./SKILLS/create-ingext-audit-app) | [Download](./cowork/create-ingext-audit-app.skill) | Guide an Entra admin to register the `ingext-audit` app (Graph + O365 audit import) |
 | [create-ingext-audit-app-azcli](#create-ingext-audit-app-azcli) | 1.0.0 | [Source](./SKILLS/create-ingext-audit-app-azcli) | [Download](./cowork/create-ingext-audit-app-azcli.skill) | az CLI variant of `create-ingext-audit-app`: cowork can run it directly when the operator is the tenant's Global Admin |
@@ -998,6 +1000,32 @@ which EKS detections come from CloudTrail instead, expected volume, and failure 
 - "monitor our EKS cluster prod in us-east-2 with Ingext"
 - "send Kubernetes audit logs from EKS to Fluency"
 - "we only see authenticator records, no audit events"
+
+### setup-aisoc-notifications
+
+**AISOC notifications** to Email, Slack or Microsoft Teams. A provider sets them up once in the Manager
+console (Provider Notifications, covering all or some customer accounts); a direct customer in
+Configuration → AI Notifications. Covers the Teams modes (shared Ingext AISOC bot, own Azure bot,
+webhook), the Slack app manifest with the signing secret and Interactivity URL for card buttons,
+filters (classes, minimum severity, rules, accounts), create disabled → Send test → Enable, and
+troubleshooting. Credentials are entered only in the Fluency form, never in the chat.
+
+**Try:**
+- "send AISOC alerts for all our customers to our Teams SOC channel"
+- "set up Slack notifications with Contain buttons for our account"
+
+### setup-entra-response
+
+**AISOC response actions on Entra ID** (optional). A bundled Cloud Shell script creates the customer's
+"Ingext AISOC Response" app with a fixed set of Graph application permissions, the "AISOC Blocked
+Sign-in" group and the "AISOC - Block sign-in" Conditional Access policy. Then the Fluency Incident
+Response page: the integration fields, response mode (Off / Recommend / Confirm), approvers, and the
+read-only self-test. Covers requirements (Entra ID P1, P2 for mark compromised), protected accounts,
+secret rotation and turning it off.
+
+**Try:**
+- "let AISOC block compromised users from the Teams card"
+- "the response self-test says block_signin is unavailable"
 
 ### setup-aws-waf
 

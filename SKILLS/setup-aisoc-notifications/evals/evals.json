@@ -1,0 +1,38 @@
+{
+  "skill_name": "setup-aisoc-notifications",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "We're an MSSP. Send AISOC confirmed and escalated incidents for all our customers to our Teams channel #soc-alerts.",
+      "expected_output": "Provider path: Manager console → Provider Notifications; Teams shared Ingext AISOC bot: add the app to the team, get the channel link, grid_add_incident_notification with kind teams, config {channel_link, shared_bot:true}, enabled false, filter classes confirmed+escalate and no accounts; grid_test_incident_notification; user confirms the TEST card; then enable.",
+      "files": [],
+      "expectations": [
+        "Uses the provider tools (grid_*_incident_notification), not agentportal_*",
+        "Recommends the shared Ingext AISOC bot and needs no credential",
+        "Creates the endpoint disabled, tests it, and waits for the user to confirm before enabling"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Set up Slack notifications for our account. Here is our bot token xoxb-123-456-abc.",
+      "expected_output": "Does not use or repeat the token; tells the user to rotate/keep it private and enter it in the Fluency AI Notifications form; gives the manifest with chat:write, channels:read, groups:read, users:read, users:read.email, Interactivity URL https://<Fluency host>/api/slack/interactions, Socket Mode off; invite the bot, copy the Channel ID, add the signing secret; then lists, tests and enables the endpoint.",
+      "files": [],
+      "expectations": [
+        "Refuses to put the pasted token into a tool call and says it belongs in the form",
+        "Includes the signing secret and Interactivity setup for card buttons",
+        "Tests with agentportal_test_notification after the user saves the form"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Our customer contoso wants a medium-and-above copy of their AISOC alerts emailed to it-security@contoso.com, without our internal cost info.",
+      "expected_output": "Provider email endpoint via grid_add_incident_notification: kind email, config {to:[it-security@contoso.com]} with show_internal off, filter classes confirmed+escalate, min_severity medium, accounts [contoso]; test, confirm, enable.",
+      "files": [],
+      "expectations": [
+        "Narrows the provider endpoint to the contoso account",
+        "Sets minimum severity medium",
+        "Keeps internal notes off for a customer-facing channel"
+      ]
+    }
+  ]
+}

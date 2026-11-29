@@ -1,0 +1,37 @@
+{
+  "skill_name": "setup-entra-response",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Set up AISOC response actions for our Entra tenant so we can block compromised users from the Teams card.",
+      "expected_output": "Checks requirements (notifications with card buttons, Entra ID P1, admin roles), gives the Cloud Shell commands for setup-entra-response.sh, maps the output to the Fluency Incident Response Add integration form, runs entra_response_check, then sets mode (Recommend then Confirm) and approvers.",
+      "files": [],
+      "expectations": [
+        "Uses the bundled script, not hand-picked permissions",
+        "Never asks for the client secret in the chat",
+        "Runs entra_response_check after the integration is saved"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "The response self-test says block_signin is unavailable. What's wrong?",
+      "expected_output": "Explains the block policy check: AISOC - Block sign-in must exist, be On (not report-only), grant block, include the AISOC Blocked Sign-in group, cover all resources, with no narrowing conditions or exclusion of the group; also Entra ID P1 is required. Suggests checking Conditional Access → Policies and re-running Check now.",
+      "files": [],
+      "expectations": [
+        "Names report-only or a narrowed/deleted policy as likely causes",
+        "Mentions the Entra ID P1 requirement",
+        "Does not suggest granting broader permissions"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Mark compromised shows No in the self-test with 'not licensed'. Is our setup broken?",
+      "expected_output": "No: Mark compromised needs Entra ID P2 (Identity Protection); the other actions still work.",
+      "files": [],
+      "expectations": [
+        "Says it is expected without P2",
+        "Confirms revoke and block still work"
+      ]
+    }
+  ]
+}
