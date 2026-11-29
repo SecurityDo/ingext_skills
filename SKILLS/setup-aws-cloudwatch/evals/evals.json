@@ -1,0 +1,40 @@
+{
+  "skill_name": "setup-aws-cloudwatch",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "We want Ingext to import the CloudWatch log group /aws/lambda/orders in us-east-1 in real time. How do we set it up?",
+      "expected_output": "Walks the Firehose method: FluencyCloudWatchFirehose once per account (bucket + two fluency* roles), FluencyCloudWatchSubscriptionFilter for the log group (Name -> fluency-cloudwatch-NAME and prefix cloudwatch/NAME/), get_account_podrole, IngextSaasPodRole + IngextS3SqsNotification on that prefix with PodRoleARN empty, add_assumed_role + test_assumed_role, then create_connector with the generic CloudWatch LogGroup connector (index changed from default), Region, SQS_URL and AWS_Role.",
+      "files": [],
+      "expectations": [
+        "Explains the path log group -> subscription filter -> Firehose -> S3 -> SQS -> connector",
+        "Has the customer run the CloudFormation templates in their own account",
+        "Puts the Firehose stream and subscription filter in the log group's region and the queue in the bucket's region",
+        "Scopes IngextS3SqsNotification to cloudwatch/NAME/ with a distinct queue name and PodRoleARN empty",
+        "Registers and tests the role before create_connector",
+        "Chooses the generic CloudWatch LogGroup connector and changes the index from default"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Our WAF logs go to the log group aws-waf-logs-shop. Can you connect them to Fluency?",
+      "expected_output": "Same runbook, with the AWS WAF (CloudWatch Logs) connector (AWSWAFCloudWatch, index AWSWAF) in step 5 because it parses WAF records and feeds the WAF rules.",
+      "files": [],
+      "expectations": [
+        "Uses the Firehose method for the aws-waf-logs-shop group",
+        "Installs the AWS WAF (CloudWatch Logs) connector rather than the generic one"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Objects show up in the S3 bucket under cloudwatch/orders/ but nothing appears in Ingext.",
+      "expected_output": "Checks the queue: empty means the notification prefix or region is wrong; filling up means the connector cannot read it (Region, SQS URL, test_assumed_role); draining but no events means s3:GetObject denied or the wrong connector. Then lake_search on the connector's index.",
+      "files": [],
+      "expectations": [
+        "Distinguishes queue empty, queue filling and queue draining",
+        "Mentions the prefix must be exactly cloudwatch/NAME/ and the queue in the bucket's region",
+        "Uses test_assumed_role and lake_search to confirm"
+      ]
+    }
+  ]
+}

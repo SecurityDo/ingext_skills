@@ -15,7 +15,7 @@ datalake, running a report, investigating a user, checking site health, and more
 - Change history is in [`release_notes/`](./release_notes).
 
 Each skill is versioned independently in its `SKILL.md` frontmatter. The inventory below
-lists all **54 skills** across `SKILLS/` and `reports/`, with the version, source and
+lists all **56 skills** across `SKILLS/` and `reports/`, with the version, source and
 matching downloadable package. Packages are ZIP archives with a `.skill` extension.
 
 ## Installation
@@ -227,6 +227,8 @@ in both source and archives; it does not check that their full file contents mat
 | [eventwatch-rule](#eventwatch-rule) | 1.1.1 | [Source](./SKILLS/eventwatch-rule) | [Download](./cowork/eventwatch-rule.skill) | Create, test, threshold and deploy an EventWatch behavior / aggregation rule |
 | [parser-rule](#parser-rule) | 1.1.0 | [Source](./SKILLS/parser-rule) | [Download](./cowork/parser-rule.skill) | Create, test, deploy and release a parser rule: a registered rule matched in FPL, emitting into CorrelationService |
 | [setup-aws-cloudtrail-connector](#setup-aws-cloudtrail-connector) | 1.0.0 | [Source](./SKILLS/setup-aws-cloudtrail-connector) | [Download](./cowork/setup-aws-cloudtrail-connector.skill) | Set up the AWS CloudTrail connector: S3 → SQS notification, cross-account role, real-time import |
+| [setup-aws-cloudwatch](#setup-aws-cloudwatch) | 1.0.0 | [Source](./SKILLS/setup-aws-cloudwatch) | [Download](./cowork/setup-aws-cloudwatch.skill) | Import a CloudWatch Logs log group in real time: subscription filter → Firehose → S3 → SQS → connector |
+| [setup-aws-eks-log](#setup-aws-eks-log) | 1.0.0 | [Source](./SKILLS/setup-aws-eks-log) | [Download](./cowork/setup-aws-eks-log.skill) | Import EKS control-plane audit and authenticator logs and turn on the EKS detection rules |
 | [setup-aws-guardduty-connector](#setup-aws-guardduty-connector) | 1.0.0 | [Source](./SKILLS/setup-aws-guardduty-connector) | [Download](./cowork/setup-aws-guardduty-connector.skill) | Set up the Amazon GuardDuty connector: assume-role, per-region detector check, API poll |
 | [create-ingext-audit-app](#create-ingext-audit-app) | 1.0.0 | [Source](./SKILLS/create-ingext-audit-app) | [Download](./cowork/create-ingext-audit-app.skill) | Guide an Entra admin to register the `ingext-audit` app (Graph + O365 audit import) |
 | [create-ingext-audit-app-azcli](#create-ingext-audit-app-azcli) | 1.0.0 | [Source](./SKILLS/create-ingext-audit-app-azcli) | [Download](./cowork/create-ingext-audit-app-azcli.skill) | az CLI variant of `create-ingext-audit-app`: cowork can run it directly when the operator is the tenant's Global Admin |
@@ -964,6 +966,37 @@ plumbing, use **add-connector**.
 - "import CloudTrail from our S3 bucket into Ingext in real time"
 - "connect CloudTrail via SQS to Fluency"
 - "how do I register the IAM role and verify it before installing the CloudTrail connector?"
+
+### setup-aws-cloudwatch
+
+Real-time import of a **CloudWatch Logs log group** with the Firehose method: a subscription filter
+sends the group to an **Amazon Data Firehose** stream, Firehose writes objects to S3 under
+`cloudwatch/<Name>/`, and an S3 "new object" notification on that prefix feeds an **SQS** queue the
+connector reads through the shared `ingextAssumeRole`. Four CloudFormation templates are bundled in
+`assets/` (`FluencyCloudWatchFirehose` once per account, `FluencyCloudWatchSubscriptionFilter` per log
+group, `IngextSaasPodRole`, `IngextS3SqsNotification`). The last step picks the connector by content:
+the EKS control-plane connector, the AWS WAF connector, or the generic CloudWatch LogGroup connector.
+Includes region rules (Firehose with the log group, queue with the bucket), cost notes, verification
+(objects, queue metrics, `lake_search`) and failure modes.
+
+**Try:**
+- "import our CloudWatch log group /aws/lambda/orders into Ingext"
+- "set up CloudWatch Logs to Fluency through Firehose"
+- "objects arrive in the cloudwatch bucket but nothing shows up in Ingext"
+
+### setup-aws-eks-log
+
+**Amazon EKS control-plane logs** (Kubernetes API audit log and aws-iam-authenticator log) into
+Fluency / Ingext, built on **setup-aws-cloudwatch**: enable the `audit` and `authenticator` log types
+on the cluster, run the CloudWatch runbook on `/aws/eks/<cluster>/cluster`, install the "Amazon EKS
+control plane (CloudWatch Logs)" connector with an index per cluster, and verify `EKSAudit` /
+`EKSAuthenticator` records and the `AWS_EKS_*` rules. Lists what the 13 audit-log rules detect and
+which EKS detections come from CloudTrail instead, expected volume, and failure modes.
+
+**Try:**
+- "monitor our EKS cluster prod in us-east-2 with Ingext"
+- "send Kubernetes audit logs from EKS to Fluency"
+- "we only see authenticator records, no audit events"
 
 ### setup-aws-guardduty-connector
 

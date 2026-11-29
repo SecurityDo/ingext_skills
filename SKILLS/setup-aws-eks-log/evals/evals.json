@@ -1,0 +1,37 @@
+{
+  "skill_name": "setup-aws-eks-log",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "We run an EKS cluster called prod in us-east-2. Set up Ingext to monitor its Kubernetes audit logs.",
+      "expected_output": "Checks/enables the audit and authenticator log types with aws eks update-cluster-config, runs the setup-aws-cloudwatch runbook on /aws/eks/prod/cluster with Name prod-eks, installs the Amazon EKS control plane (CloudWatch Logs) connector (AWSEKSCloudWatch) with Region, SQS_URL, AWS_Role and index AWSEKS, then verifies EKSAudit/EKSAuthenticator records with lake_search and the AWS_EKS rules with eventwatch_rule_list.",
+      "files": [],
+      "expectations": [
+        "Enables audit and authenticator log types on the cluster",
+        "Uses the log group /aws/eks/prod/cluster and the setup-aws-cloudwatch steps",
+        "Installs AWSEKSCloudWatch, not the generic CloudWatch LogGroup connector",
+        "Verifies with lake_search on the index, eventwatch_rule_list nameContains AWS_EKS and behavior_event_search",
+        "Mentions the first-seen rules learn for 7 days"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "We have two EKS clusters, staging and prod. Can both feed Ingext?",
+      "expected_output": "One Firehose / prefix / queue / connector per cluster, each connector with its own index (e.g. AWSEKSprod, AWSEKSstaging); the rules work on every index; the account-level bucket, fluency roles and ingextAssumeRole are shared.",
+      "files": [],
+      "expectations": [
+        "Uses a separate index per cluster connector",
+        "Reuses the shared bucket, roles and assume-role"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "We only see EKSAuthenticator records, no audit events. What is wrong?",
+      "expected_output": "The audit log type is not enabled on the cluster; enable it with update-cluster-config.",
+      "files": [],
+      "expectations": [
+        "Identifies the audit log type as disabled and gives the update-cluster-config command"
+      ]
+    }
+  ]
+}
