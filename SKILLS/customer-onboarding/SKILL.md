@@ -148,8 +148,8 @@ events land. Work through these in order:
    scratch. Report what you observed — connector state, row count, elapsed time — and let the
    specific skill's diagnostics take it.
 
-For a broader "is the whole site healthy, is anything erroring or backing up" question, defer to
-**`ingext-health-monitor`**. That is not this skill's job.
+For a broader "is the whole site healthy, is anything erroring or backing up" question, say that
+is outside this skill. For the status of installed applications, point to **`health-status-report`**.
 
 ---
 

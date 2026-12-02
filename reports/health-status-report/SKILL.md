@@ -1,31 +1,40 @@
 ---
 name: health-status-report
-version: 1.2.1
+version: 1.3.0
 description: >-
   Produce an Installed Applications Health report for ONE Ingext/Fluency tenant as HTML, PDF and a
   per-application CSV, using the same status logic as the Fluency 9 Applications page: each
-  installed application instance is Running, Error, Attention, Disabled or Other, with its
+  installed application instance is Running, Error, Warning, Disabled or Other, with its
   last-24-hour traffic, last-active time and error bytes by component where the connector provides
   them. Reads the tenant's connector (list_connector_config, else list_connectors), removes
   credentials, evaluates locally and also saves health.json for other reports to reuse. USE THIS
   SKILL for "health report for tenant X", "which of our applications are in error", "is everything
-  running", "applications status report". DO NOT use it for platform-wide health (logins, queues,
-  egress; use ingext-health-monitor) or for one incident.
+  running", "applications status report". DO NOT use it for platform metrics (logins, queues,
+  egress, ingestion rates) or for one incident.
 ---
 
 # Installed Applications Health Report
 
-Answers: which installed applications are running, which are in error, and which need attention? It is
+Answers: which installed applications are running, which are in error, and which have a warning? It is
 read-only and never changes the tenant. The status logic is a port of the Fluency 9 Applications page
 (`ApplicationsPage.tsx`, `activity.ts`, `traffic.ts`), so the report agrees with what a customer sees in
 the product.
 
-`ingext-health-monitor` answers the platform-wide questions (users logging in, queue backlog, egress).
-This skill answers the per-application one.
+It answers the per-application question only. It does not look at platform metrics such as logins,
+queue backlog or egress.
 
 The evaluation writes `health.json` before any report is built. Other skills reuse that file:
 `ciso-monthly-report` reads it for its coverage and health section, so install this skill before using
 that one. To get only the data, stop after Step 2.
+
+**Naming:** the Fluency 9 page calls the middle status Attention; this skill calls it **Warning**. It covers
+the same cases (inactive, missing component, waiting for consent) plus recent alerts, and `health.json` uses the key `warning`.
+
+**NEW tag:** an application added in the last 7 days shows `[NEW]` before its name. It is decided from the
+traffic history (the application first appears within the last 7 days, trusted only when other applications have
+the full 30 days, so a brand-new tenant is not all NEW) and, for an application with no history, from the
+integration creation time that `scrub_config.py` keeps as `installedMs`. A NEW application is not judged for
+inactivity (under 14 days of history) and is not flagged for having no data.
 
 ## Two modes
 
@@ -42,23 +51,32 @@ application with any of those still reads Running.
 
 | Status | Condition |
 |---|---|
-| **Error** | State `Aborted`, or an error message, or an `errorStates` entry with `errors`, or whose last alert was raised in the hour before the pull (older alerts do not count) |
+| **Error** | State `Aborted`, or an error message, or an `errorStates` entry with active `errors`. An alert is not an error. |
 | **Disabled** | Any source has `disable` set |
-| **Attention** | Inactive, or a missing component, or state `WaitingForConsent` or `Aborted` |
+| **Warning** | Inactive (see below), or a missing component, or state `WaitingForConsent`, or a component that raised an alert in the last 24 hours (every case that used to be called Attention, including Inactive, plus alerts) |
 | **Running** | Traffic in the last 24 hours, or connector state `Running` |
 | **Other** | Anything else |
 
 State-only mode maps the connector state alone: `Running` is Running, `Aborted` is Error,
-`WaitingForConsent` and `Inactive` are Attention, anything else is Other.
+`WaitingForConsent` and `Inactive` are Warning, anything else is Other. Alerts are not visible in this mode.
 
 - **Traffic:** input is the 24-hour bytes received by the application's sources; output is the bytes
   written by its sinks. A resource source (Office 365 resource watch, Qualys, LDAP, SentinelOne API and the
   others in `NO_CONNECTION` in the script) does not count unless it is connected to a router. An
-  application whose only sources are resource sources has no traffic view and is Running when its
-  connector is.
-- **Inactive:** not in error, no traffic, and either state `Inactive` or a component (a non-resource
-  source, router, pipe or sink) with no entry in `lastActive`, which covers the 24-hour window the
-  connector reports.
+  application whose only sources are resource sources, or that has no sources, routers, pipes or sinks at all
+  (for example the AI assistant), has no traffic view: In/Out, error bytes and last active show "-", and it is
+  Running when its connector is, unless an error shows.
+- **Inactive** is an outage signal, so it is judged against the application's own history, not the last
+  24 hours (a quiet weekend or a low-volume source is not an outage). Not in error, no traffic in the last
+  24 hours, and either the connector state is `Inactive` or, with `history.json`, the application has
+  **stopped**: it has at least 14 days of history and at least 5 active days, and has been silent for at least
+  3 whole days and longer than 1.5 times its longest normal gap in the last 30 days. With under 14 days of
+  history it is not assessed.
+- **No data in 30 days** is also a Warning (reason "No data in 30 days"), because the question becomes whether
+  the application is needed at all: if it is, the sender was probably never set up (a coverage gap the customer
+  may not know about); if not, it can be removed. It needs `history.json` and at least 14 days of history; the
+  recommended action is to confirm with the customer, then fix the sender or remove the application. Without `history.json`, only the connector state `Inactive` raises
+  it. Detection is on whole days, so the earliest an outage shows is about 3 days.
 - **Missing component:** a pending `action` names a resource that is not a live component. Resource types
   `collector`, `datalakeIndex`, `resourceGroup` and `routerSource` are ignored; a `routerPipe` id is split
   on `-` first; an `invitation` counts only while the state is `WaitingForConsent`.
@@ -95,6 +113,17 @@ then delete the raw file.
 | full | `list_connector_config(account)`; the result is large, so the harness saves it to a file | `python3 scripts/scrub_config.py --config RAW.json --out WORKDIR/apps.json`, then delete RAW |
 | state only | `list_connectors(account)` | `python3 scripts/reduce_connectors.py --raw RAW.json --out WORKDIR/connectors.json`, then delete RAW |
 | both, optional | `list_resource_dumps(account)` | save as `WORKDIR/dumps.json` |
+| full, recommended | two `prom_query_range` calls (below), `from` `-30d`, `to` `now`, `interval` `1d` | save each result to a scratch file, then `python3 scripts/reduce_history.py --raw R1.json --raw R2.json --out WORKDIR/history.json` |
+
+The two history queries (platform metrics, read-only; the application label matches the connector's `application`):
+
+```
+sum by (application) (increase(platform_component_bytes{component="datasource", action="input"}[1d]))
+sum by (application) (increase(platform_component_bytes{component="datasink", action="output"}[1d]))
+```
+
+The metric is per application, not per instance, so two instances of one application are summed. If the call
+fails, skip it and say so: the report then raises Inactive only from the connector state.
 
 If a result arrives inline instead of as a file, write it to a scratch file outside `WORKDIR` and run the
 script on that.
@@ -102,7 +131,7 @@ script on that.
 ## Step 2 — Evaluate
 
 ```bash
-python3 scripts/evaluate_health.py --apps WORKDIR/apps.json [--dumps WORKDIR/dumps.json] --out WORKDIR/health.json
+python3 scripts/evaluate_health.py --apps WORKDIR/apps.json [--dumps WORKDIR/dumps.json] [--history WORKDIR/history.json] --out WORKDIR/health.json
 python3 scripts/evaluate_health.py --connectors WORKDIR/connectors.json [--dumps WORKDIR/dumps.json] --out WORKDIR/health.json
 ```
 
@@ -133,9 +162,10 @@ If you cannot look at the pages, say so in the hand-off.
 
 ## Reading the result
 
-- Lead with the counts, for example "10 running / 1 attention / 2 error".
+- Lead with the counts, for example "10 running / 1 warning / 2 error".
 - **Error** first: name the application and quote its state or message.
-- **Attention:** say which reason (waiting for consent, missing component, inactive).
+- **Warning:** say which reason (waiting for consent, missing component, inactive, alert). An alert
+  is a past notice from a component, not an active fault; quote its subject and message and its time.
 - **Running is not proof of fresh data.** The report lists resource sources with the age of their newest
   dump, informational only.
 - **Inactive** can be correct and harmless, for example a syslog listener nobody sends to.

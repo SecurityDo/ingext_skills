@@ -6,7 +6,7 @@ Written by `scripts/evaluate_health.py`.
 |---|---|
 | `mode` | `full` or `state_only` |
 | `capturedAtMs` | when the connector data was captured, epoch ms |
-| `counts` | applications per status: `running`, `error`, `attention`, `disabled`, `other` |
+| `counts` | applications per status: `running`, `error`, `warning`, `disabled`, `other` |
 | `totals` | `inputBytes`, `outputBytes` over all applications, 24 h (null in state-only mode) |
 | `limits` | plain-language limits of this run; repeat them wherever the result is used |
 | `resourceFeeds` | null if `--dumps` was not given, else one entry per dump: `resource`, `customer`, `createdOnMs`, `ageDays`, `count`, `empty`, `stale` |
@@ -18,12 +18,15 @@ Each application:
 |---|---|
 | `application`, `instance`, `displayName`, `instanceName` | identity |
 | `state` | the connector state (`Running`, `Aborted`, `WaitingForConsent`, ...) |
-| `status` | `error`, `attention`, `disabled`, `other` or `running` |
-| `labels` | the reasons shown on the page, for example `Missing component`, `Inactive` |
-| `signals` | which of Error, Missing component, Disabled source, Inactive were raised |
+| `status` | `error`, `warning`, `disabled`, `other` or `running` |
+| `labels` | the reasons shown on the page, for example `Missing component`, `Inactive`, `Alert`, `No data in 30 days` |
+| `new` | true when the application was added in the last 7 days (see SKILL.md, NEW tag) |
+| `history` | traffic history verdict, null without `--history` or for applications with no traffic view: `status` (`active`, `quiet`, `stopped`, `sparse`, `never`, `insufficient`), `days`, `activeDays`, `silentDays`, `longestGapDays` |
+| `signals` | which of Error, Missing component, Disabled source, Inactive, Alert, No data were raised |
 | `inputBytes`, `outputBytes`, `errorBytes` | 24 h totals (null when not applicable or in state-only mode) |
-| `errorRows` | components with error bytes: `component`, `name`, `bytes` |
-| `errorMessages` | `component`, `message` quoted from errors or the latest alert |
+| `errorRows` | components with error bytes: `id`, `component` (type), `name`, `bytes` |
+| `errorMessages` | `kind` (`error` for an active error, `alert` for a past alert), `component` (id), `type`, `name`, `message`, `at` (epoch ms, alerts only) |
 | `lastActiveMs` | newest component activity, epoch ms (null if none or state-only) |
 | `resourceOnly` | true when all sources are resource sources, so there is no traffic view |
+| `noTraffic` | true when the application has no traffic view: resource-only, or no sources, routers, pipes or sinks at all. Its bytes and last-active time are null and the report shows "-" |
 | `resourceSources` | `name` and `newestDumpMs` of each resource source |

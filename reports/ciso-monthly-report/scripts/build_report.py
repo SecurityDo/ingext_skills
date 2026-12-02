@@ -544,18 +544,22 @@ def render(ev, nar, v, args, logo):
     c4 = analysis(4)
     hl = ev.get("health")
     apps_h = hl["applications"] if hl else None
-    stc = (hl or {}).get("counts", {})
+    stc = dict((hl or {}).get("counts", {}))
+    if "attention" in stc:  # health.json written before the Attention status was renamed Warning
+        stc["warning"] = stc.get("warning", 0) + stc.pop("attention")
     attn_apps = [r for r in (apps_h or []) if r["status"] != "running"]
+    new_apps = [r for r in (apps_h or []) if r.get("new")]
+    hl_limits = [x for x in ((hl or {}).get("limits") or []) if x.startswith("Not assessed for inactivity")]
     feeds = hl.get("resourceFeeds") if hl else None
     stale = [f for f in (feeds or []) if f["stale"]]
     A.append(chap(4, "What We Can And Cannot See") + lead(sub(c4["intro"])) + sec(6, "Operational Exposure"))
     if hl is None:
         cov = ["[GAP] installed-application health was not collected (health.json from the health-status-report skill)", "—"]
     else:
-        parts = ["%d running" % stc.get("running", 0)] + ["%d %s" % (stc[k], k) for k in ("error", "attention", "disabled", "other") if stc.get(k)]
+        parts = ["%d running" % stc.get("running", 0)] + ["%d %s" % (stc[k], k) for k in ("error", "warning", "disabled", "other") if stc.get(k)]
         cov = ["%d installed application(s): %s%s. %s" % (len(apps_h), ", ".join(parts),
-                                                           (" (" + "; ".join(E("%s %s: %s" % (r["displayName"], r["status"], ", ".join(r["labels"]))) for r in attn_apps) + ")") if attn_apps else "",
-                                                           "Status from the connector state only; traffic and errors were not available." if hl["mode"] == "state_only" else "Status from state, errors, 24-hour traffic and last activity."),
+                                                           (" (" + "; ".join(E("%s%s %s: %s" % ("[NEW] " if r.get("new") else "", r["displayName"], r["status"], ", ".join(r["labels"]))) for r in attn_apps) + ")") if attn_apps else "",
+                                                           ("Status from the connector state only; traffic, errors and alerts were not available." if hl["mode"] == "state_only" else "Status from state, errors, alerts in the last 24 hours, 24-hour traffic and, where history was collected, each application's own 30-day pattern (Inactive means a silence well outside its normal gaps, not a quiet weekend; no data at all in 30 days is a warning to confirm the application is still needed).") + (" Added in the last 7 days: %s." % ", ".join(E(r.get("displayName") or r["application"]) for r in new_apps) if new_apps else "") + (" " + E(hl_limits[0]) if hl_limits else "")),
                "; ".join(E("%s / %s: %.0f days old%s" % (f["resource"], f["customer"], f["ageDays"] or 0, ", empty" if f["empty"] else "")) for f in stale) or ("No stale resource feeds" if feeds is not None else "[GAP] resource-feed freshness not collected")]
     rows = [["Coverage &amp; Health", cov[0], cov[1]]]
     comp_facts = (ev.get("compliance") or {}).get("facts") or {}
@@ -607,7 +611,7 @@ def render(ev, nar, v, args, logo):
         t = nar.get("exposure", {}).get(key) or default_exposure(key)
         rows.append([name, sub(t["evidence"]) if t else "[GAP] not assessed from this evidence", sub(t["limit"]) if t else "—"])
     A.append(table(["Area", "What the evidence shows", "Limit"], rows, ["20%", "45%", "35%"], {0: 1} if (stale or attn_apps) else None))
-    fig = ([("Applications running", stc.get("running", 0), GRN), ("Applications in error", stc.get("error", 0), RED), ("Applications needing attention", stc.get("attention", 0) + stc.get("disabled", 0) + stc.get("other", 0), AMB)] if hl else []) + \
+    fig = ([("Applications running", stc.get("running", 0), GRN), ("Applications in error", stc.get("error", 0), RED), ("Applications with a warning, disabled or other", stc.get("warning", 0) + stc.get("disabled", 0) + stc.get("other", 0), AMB)] if hl else []) + \
           ([("Resource feeds current", len(feeds) - len(stale), GRN), ("Resource feeds stale or empty", len(stale), RED)] if feeds is not None else [])
     A.append(figure("Installed applications and resource feeds", hbars(fig or [("Nothing collected", 0, GRY)], label_w=240),
                     "Application status follows the Fluency 9 Applications page (health-status-report skill). A Running application can still feed a stale resource feed."))
@@ -701,7 +705,7 @@ def render(ev, nar, v, args, logo):
     if hl:
         inv.append(["Installed applications", "%d (%s mode)" % (len(apps_h), "state-only" if hl["mode"] == "state_only" else "full")])
         for r in apps_h:
-            inv.append([E(str(r["application"]) + ((" (" + str(r["instance"]) + ")") if r.get("instance") else "")), E("%s%s" % (r["status"], (": " + ", ".join(r["labels"])) if r["status"] != "running" else ""))])
+            inv.append([E(("[NEW] " if r.get("new") else "") + str(r["application"]) + ((" (" + str(r["instance"]) + ")") if r.get("instance") else "")), E("%s%s" % (r["status"], (": " + ", ".join(r["labels"])) if r["status"] != "running" else ""))])
     for f in feeds or []:
         inv.append([E("%s / %s (resource feed)" % (f["resource"], f["customer"])), E("%s%s" % ("stale, " if f["stale"] else "current, ", ("%.1f days old" % f["ageDays"]) if f["ageDays"] is not None else "age unknown"))])
     if not inv:
