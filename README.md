@@ -199,8 +199,8 @@ in both source and archives; it does not check that their full file contents mat
 | [fluency-report-rollup](#fluency-report-rollup) | 1.0.1 | [Source](./SKILLS/fluency-report-rollup) | [Download](./cowork/fluency-report-rollup.skill) | Monthly / quarterly / trend report assembled from a scheduled report's archived daily runs |
 | [fpl-report-builder](#fpl-report-builder) | 1.0.1 | [Source](./SKILLS/fpl-report-builder) | [Download](./cowork/fpl-report-builder.skill) | Author an FPL report definition from KQL |
 | [fpl-report-dashboard](#fpl-report-dashboard) | 1.0.0 | [Source](./SKILLS/fpl-report-dashboard) | [Download](./cowork/fpl-report-dashboard.skill) | Build, test, deploy and release a dashboard report: panels, layout, metric charts |
-| [ciso-monthly-report](#ciso-monthly-report) | 1.0.2 | [Source](./reports/ciso-monthly-report) | [Download](./cowork/ciso-monthly-report.skill) | Customer-facing CISO Monthly SOC report for one tenant: 8 chapters, 16 sections, computed figures, GAP and PARTIAL marked → HTML |
-| [health-status-report](#health-status-report) | 1.2.2 | [Source](./reports/health-status-report) | [Download](./cowork/health-status-report.skill) | Installed applications health for a tenant, using the Fluency 9 Applications-page status logic → HTML + PDF + CSV |
+| [ciso-monthly-report](#ciso-monthly-report) | 1.0.4 | [Source](./reports/ciso-monthly-report) | [Download](./cowork/ciso-monthly-report.skill) | Customer-facing CISO Monthly SOC report for one tenant: 8 chapters, 16 sections, computed figures, GAP and PARTIAL marked → HTML |
+| [health-status-report](#health-status-report) | 1.3.0 | [Source](./reports/health-status-report) | [Download](./cowork/health-status-report.skill) | Installed applications health for a tenant, using the Fluency 9 Applications-page status logic → HTML + PDF + CSV |
 | [mssp-coverage-map](#mssp-coverage-map) | 1.0.1 | [Source](./reports/mssp-coverage-map) | [Download](./cowork/mssp-coverage-map.skill) | Fleet map of licensed Microsoft 365 seats against EDR endpoints and users per tenant, with the gaps ranked → HTML + CSV |
 | [mssp-ops-sitrep](#mssp-ops-sitrep) | 1.0.2 | [Source](./reports/mssp-ops-sitrep) | [Download](./cowork/mssp-ops-sitrep.skill) | Shift-handoff SitRep across a connector's accounts: queue, escalations, health, product posture, four team lanes → HTML |
 | [office365-posture-review](#office365-posture-review) | 1.0.1 | [Source](./reports/office365-posture-review) | [Download](./cowork/office365-posture-review.skill) | Office 365 / Entra posture from resource dumps: users, app registrations and devices, ranked by severity → HTML + CSV |
@@ -221,7 +221,6 @@ in both source and archives; it does not check that their full file contents mat
 | [incident-investigation](#incident-investigation) | 1.6.9 | [Source](./SKILLS/incident-investigation) | [Download](./cowork/incident-investigation.skill) | Triage an escalated behavior incident / AI-assist ticket to a verdict |
 | [ingext-get-profile](#ingext-get-profile) | 1.0.1 | [Source](./SKILLS/ingext-get-profile) | [Download](./cowork/ingext-get-profile.skill) | Resolve a user, group or device to its profile: admin, roles, MFA, status; OS, last user, join state, EDR health |
 | [ingext-log-analytics-evidence](#ingext-log-analytics-evidence) | 1.0.0 | [Source](./SKILLS/ingext-log-analytics-evidence) | [Download](./cowork/ingext-log-analytics-evidence.skill) | The incident checks that read a customer's own Log Analytics workspace (few accounts have one): sessions, Graph, containment, endpoint triggers, Azure changes |
-| [ingext-health-monitor](#ingext-health-monitor) | 1.0.2 | [Source](./SKILLS/ingext-health-monitor) | [Download](./cowork/ingext-health-monitor.skill) | Check whether a site is healthy and ingesting |
 | [add-connector](#add-connector) | 1.0.0 | [Source](./SKILLS/add-connector) | [Download](./cowork/add-connector.skill) | Install a new application connector |
 | [deploy-fpl-processor](#deploy-fpl-processor) | 1.0.0 | [Source](./SKILLS/deploy-fpl-processor) | [Download](./cowork/deploy-fpl-processor.skill) | Deploy an FPL processor to a tenant and wire it into the running pipeline |
 | [eventwatch-rule](#eventwatch-rule) | 1.1.1 | [Source](./SKILLS/eventwatch-rule) | [Download](./cowork/eventwatch-rule.skill) | Create, test, threshold and deploy an EventWatch behavior / aggregation rule |
@@ -390,14 +389,13 @@ the narrative. **Prerequisites: install the health-status-report and compliance-
 ### health-status-report
 
 Reports the health of every installed application on a tenant as HTML, PDF and a per-application CSV,
-with the same status logic as the Fluency 9 Applications page (Running, Error, Attention, Disabled,
+with the same status logic as the Fluency 9 Applications page (Running, Error, Warning, Disabled,
 Other). It reads `list_connector_config` where the connector has it, else `list_connectors` (state only),
-removes credentials, and saves the result as `health.json`, which `ciso-monthly-report` reuses. For
-platform-wide health (logins, queues, egress) use ingext-health-monitor. Lives in [`reports/`](./reports).
+removes credentials, and saves the result as `health.json`, which `ciso-monthly-report` reuses. Lives in [`reports/`](./reports).
 
 **Try:**
 - "run the installed applications health report for <tenant>"
-- "which of <tenant>'s applications are in error or need attention?"
+- "which of <tenant>'s applications are in error or have a warning?"
 
 ### mssp-coverage-map
 
@@ -854,16 +852,6 @@ decides whether it applies; for free-form workspace queries use **azure-log-anal
 - "was <user>'s password really changed, and did anyone use it afterwards?"
 - "what did this Defender custom detection actually fire on?"
 - "who rebuilt <host> in Azure?"
-
-### ingext-health-monitor
-
-Checks the health of an Ingext site and produces a status report — whether data is
-flowing, router/pipe errors and which pipe is failing, dropped and egressed volume,
-ingestion spikes or outages, and queue backlog.
-
-**Try:**
-- "is the ingext site healthy?"
-- "run a health check on the fluency instance"
 
 ### add-connector
 

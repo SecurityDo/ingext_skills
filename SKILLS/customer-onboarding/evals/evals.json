@@ -72,7 +72,7 @@
         "Raises the unfinished admin consent email as a leading cause for an OAuth-consent connector",
         "Cites the expected first-event latency before concluding something is broken",
         "Defers to the sibling skill's failure modes rather than improvising a diagnostic procedure",
-        "Distinguishes this from a site-wide health question, which belongs to ingext-health-monitor"
+        "Distinguishes this from a site-wide health question, which is outside this skill (installed-application status belongs to health-status-report)"
       ]
     }
   ]

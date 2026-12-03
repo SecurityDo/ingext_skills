@@ -8,7 +8,7 @@ afterwards.
 
   scrub_config.py --config RAW_LIST_CONNECTOR_CONFIG.json --out apps.json
 """
-import argparse, json, sys
+import argparse, datetime, json, re, sys
 
 
 def uid(res):
@@ -49,8 +49,17 @@ def scrub(e):
         ends.extend(m.get("slots") or [])
         t = traffic.setdefault(m["id"], {})
         t[m["action"]] = t.get(m["action"], 0) + sum(int(v or 0) for v in m.get("values") or [])
+    created = []   # when each integration of the application was created (the only install date the connector records)
+    for i in e.get("integrations") or []:
+        try:
+            t = datetime.datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", str(i.get("createdOn")).replace("Z", "+00:00")))
+            if t.year > 2000:
+                created.append(int(t.timestamp() * 1000))
+        except ValueError:
+            pass
     return {
         "application": e.get("application"),
+        "installedMs": min(created) if created else None,
         "instance": e.get("instance"),
         "displayName": spec.get("displayName") or e.get("application"),
         "instanceName": cfg.get("displayName"),

@@ -1,6 +1,6 @@
 ---
 name: ciso-monthly-report
-version: 1.0.2
+version: 1.0.4
 metadata:
   aliases: "CISO_monthly_report"
 description: >-
@@ -50,7 +50,7 @@ real users, hosts and applications). A result the harness saves to a file can be
 | `cases.json` | `behavior_summary_search(account, rangeFrom, rangeTo, searchStr="riskScore:[3000 TO *]", limit=100, sortField="to")`. A case is a behavior summary at or above the canonical review score of 3000. If `total` exceeds 100 page with `offset` and merge the results into one JSON array |
 | `cases_prev.json` | optional: the same for the prior month; without it the deltas show as GAP |
 | `events.json`, `events_prev.json` | optional: `prom_query(account, query="sum by (index) (increase(lake_ingress_count[<days>d]))", time="<first instant of the next month, RFC3339>")`, where `<days>` is the number of days in the month. The prior month uses the same call at the first instant of the report month; the metrics store may not reach back that far, and an empty result shows as a GAP |
-| `health.json` | optional: run the **health-status-report** skill for the tenant as far as its evaluation step (Step 2; skip the HTML and PDF). It uses the full mode where the connector has `list_connector_config`, else its state-only fallback, plus `list_resource_dumps`, and owns the collection, the credential removal and the Fluency 9 status logic |
+| `health.json` | optional: run the **health-status-report** skill for the tenant as far as its evaluation step (Step 2; skip the HTML and PDF). It uses the full mode where the connector has `list_connector_config`, else its state-only fallback, plus `list_resource_dumps`, and owns the collection, the credential removal and the status logic. Pass its 30-day `history.json` step too (the report then judges Inactive against each application's own pattern, flags applications with no data in 30 days and tags applications added in the last 7 days as `[NEW]`) |
 | `admins.json` | optional: only needed for a repeat user that is not in the user dump (the dump in `compliance_summary.json` already lists every directory account and its roles). Use `get_azure_user_record(account, username)` and record `{"checked": [upn, …], "admins": {upn: [role names]}}` |
 | `compliance_summary.json` | optional: run the **compliance-assessment** skill for the same tenant and month with `--summary-json`. Besides the control statuses it carries the facts that skill already collected (event volumes, sign-in failures, directory users, MFA registration, administrators, devices, Conditional Access policies, CloudTrail counts, Qualys hosts, audit categories), which fill the O365 hygiene, environment changes and vulnerability rows and tell which repeat actors are administrators, so this report does not repeat those queries |
 
