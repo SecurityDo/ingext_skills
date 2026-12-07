@@ -1,0 +1,31 @@
+description: |-
+  Role assignments created or deleted in Azure subscriptions in the time range:
+  who granted which role to which principal at which scope, from which IP, and
+  whether it succeeded. Use after an alert on a user or service principal to see
+  whether it was used to grant itself or others access to Azure resources.
+
+  Key insights provided:
+  - Caller, caller IP and client app of each role assignment change
+  - Role definition id and principal granted (from the request body)
+  - Scope (subscription, resource group or resource)
+  - Final result of each operation
+
+  Typical use cases:
+  - Privilege escalation in Azure (Owner / User Access Administrator granted)
+  - Persistence through a role assigned to an attacker-controlled principal
+  - Auditing RBAC changes per subscription
+datatype: AzureActivity
+kql: |
+  AzureActivity
+  | where TimeGenerated > ago(7d)
+  | where OperationNameValue =~ "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE" or OperationNameValue =~ "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/DELETE"
+  | where ActivityStatusValue in ("Start", "Success", "Failure")
+  | extend Request = parse_json(tostring(Properties_d.requestbody))
+  | summarize Caller = take_any(Caller), CallerIpAddress = take_any(CallerIpAddress),
+      RoleDefinitionId = take_any(tostring(Request.properties.roleDefinitionId)),
+      PrincipalId = take_any(tostring(Request.properties.principalId)),
+      Scope = take_any(tostring(Authorization_d.scope)),
+      Result = max(iff(ActivityStatusValue in ("Success", "Failure"), ActivityStatusValue, "")),
+      Time = min(TimeGenerated)
+      by CorrelationId, OperationNameValue, SubscriptionId
+  | order by Time desc

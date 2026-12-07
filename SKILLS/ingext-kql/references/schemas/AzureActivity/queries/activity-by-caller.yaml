@@ -1,0 +1,26 @@
+description: |-
+  Azure activity by one caller (user principal name or service principal object
+  id): every resource operation it ran, grouped by operation and resource
+  provider, with the IPs it came from. Use to scope what a compromised account
+  or app did in Azure subscriptions.
+
+  Key insights provided:
+  - Operations per resource provider, final results and failures
+  - Source IPs and subscriptions touched
+  - First and last time each operation was seen
+
+  Typical use cases:
+  - Incident scoping after an Entra ID account compromise
+  - Reviewing an automation service principal's normal footprint
+datatype: AzureActivity
+kql: |
+  let TheCaller = "adele.vance@contoso.onmicrosoft.com";
+  AzureActivity
+  | where TimeGenerated > ago(7d)
+  | where Caller =~ TheCaller
+  | where ActivityStatusValue in ("Success", "Failure", "Succeeded")
+  | summarize Count = count(), Failures = countif(ActivityStatusValue == "Failure"),
+      IPs = make_set(CallerIpAddress, 10), Subscriptions = make_set(SubscriptionId, 10),
+      First = min(TimeGenerated), Last = max(TimeGenerated)
+      by OperationNameValue, ResourceProviderValue
+  | order by Count desc
