@@ -3,7 +3,7 @@
 
 The raw result carries credentials (client secrets, tokens, URLs) in each application's config and
 integrations. Nothing in this report needs them, so this script keeps only names, ids, types,
-state, error states, pending actions, last-active times and 24-hour byte totals, and the raw file should be deleted
+state, error states, pending actions, each pipe's sink IDs, last-active times and 24-hour byte totals, and the raw file should be deleted
 afterwards.
 
   scrub_config.py --config RAW_LIST_CONNECTOR_CONFIG.json --out apps.json
@@ -66,11 +66,12 @@ def scrub(e):
         "state": (e.get("state") or {}).get("state"),
         "errorMsg": clip((e.get("state") or {}).get("errorMsg")) or clip(e.get("errorMsg")),
         "errorStates": error_states(e.get("errorStates")),
-        "actions": [{"resource": ((a.get("resources") or [{}])[0]).get("resource"), "id": ((a.get("resources") or [{}])[0]).get("id")}
-                    for a in e.get("actions") or [] if isinstance(a, dict)],
+        # every resource of every pending action, as the Applications page reads them
+        "actions": [{"resource": r.get("resource"), "id": r.get("id")}
+                    for a in e.get("actions") or [] if isinstance(a, dict) for r in a.get("resources") or [] if isinstance(r, dict)],
         "sources": sources,
         "routers": [{"id": r.get("id"), "name": r.get("name")} for r in e.get("routers") or []],
-        "pipes": [{"id": p.get("id"), "name": p.get("name")} for p in e.get("pipes") or []],
+        "pipes": [{"id": p.get("id"), "name": p.get("name"), "sinkIDs": [x for x in p.get("sinkIDs") or [] if x]} for p in e.get("pipes") or []],
         "sinks": [{"id": k.get("id"), "name": k.get("name")} for k in e.get("sinks") or []],
         "integrations": [{"id": i.get("id"), "name": i.get("name")} for i in e.get("integrations") or []],
         "lastActive": e.get("lastActive") or {},

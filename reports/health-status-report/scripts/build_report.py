@@ -95,7 +95,7 @@ def esc(s):
 
 def nm(v):
     """Application name, with a [NEW] tag in front when it was added in the last week."""
-    tag = '<b style="color:rgb(23,93,154);font-size:.82em;letter-spacing:.04em;margin-right:6px">[NEW]</b>' if v.get("new") else ""
+    tag = '<b title="%s" style="color:rgb(23,93,154);font-size:.82em;letter-spacing:.04em;margin-right:6px">[NEW]</b>' % esc(v.get("new_reason") or "") if v.get("new") else ""
     return tag + esc(v["app"]["displayName"])
 
 
@@ -131,7 +131,7 @@ def main():
     for r in h["applications"]:
         views.append({"kind": r["status"], "labels": r["labels"], "signals": r["signals"], "input": r["inputBytes"], "output": r["outputBytes"],
                       "error_bytes": r["errorBytes"], "err_rows": r["errorRows"],
-                      "err_msgs": r["errorMessages"], "history": r.get("history"), "new": bool(r.get("new")), "resource_only": r["resourceOnly"], "no_traffic": r.get("noTraffic", r["resourceOnly"]), "state": r["state"],
+                      "err_msgs": r["errorMessages"], "history": r.get("history"), "new": bool(r.get("new")), "new_reason": r.get("newReason"), "missing": r.get("missingComponents") or [], "resource_only": r["resourceOnly"], "no_traffic": r.get("noTraffic", r["resourceOnly"]), "state": r["state"],
                       "last_active": r["lastActiveMs"], "app": {"application": r["application"], "instance": r["instance"], "displayName": r["displayName"], "instanceName": r["instanceName"],
                                                                  "sources": [{"name": x["name"], "newest": x["newestDumpMs"]} for x in r["resourceSources"]]}})
     cnt = h["counts"]
@@ -139,11 +139,12 @@ def main():
 
     with open(a.csv, "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["application", "instance", "display_name", "connector_state", "status", "reasons", "input_bytes_24h", "output_bytes_24h", "error_bytes_24h", "signals", "new"])
+        w.writerow(["application", "instance", "display_name", "connector_state", "status", "reasons", "input_bytes_24h", "output_bytes_24h", "error_bytes_24h", "signals", "new", "new_reason", "missing_components"])
         for v in views:
             ap_ = v["app"]
             w.writerow([ap_["application"], ap_["instance"], ap_["displayName"], v["state"], v["kind"], " | ".join(v["labels"]),
-                        "" if v["input"] is None else v["input"], "" if v["output"] is None else v["output"], "" if v["error_bytes"] is None else v["error_bytes"], " | ".join(v["signals"]), "yes" if v["new"] else ""])
+                        "" if v["input"] is None else v["input"], "" if v["output"] is None else v["output"], "" if v["error_bytes"] is None else v["error_bytes"], " | ".join(v["signals"]), "yes" if v["new"] else "", v["new_reason"] or "",
+                        " | ".join("%s %s" % (m["resource"], m["id"]) for m in v["missing"])])
 
     def traffic(v):
         if v["no_traffic"]:
@@ -182,14 +183,16 @@ def main():
             if hs and hs["status"] == "stopped":
                 return "No data for %d days; its longest normal gap in the last %d days was %d day(s)." % (hs["silentDays"], min(hs["days"], 30), hs["longestGapDays"])
             return "The connector reports state Inactive."
-        if label == "Missing component":
-            return "The installation expects a component that is not present."
         if label == "Waiting for consent":
             return "Admin consent has not been completed, so no data is flowing."
         return esc(label)
     warn_tr = "".join("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (nm(v), " ".join(pill("warning", l) for l in v["labels"]),
                                                                     "<br>".join(warn_detail(v, l) for l in v["labels"]))
                       for v in views if v["kind"] == "warning") or '<tr><td colspan="3">No application has a warning.</td></tr>'
+    # Missing components never change a status: only a reinstall recreates them, so they are listed, not warned.
+    miss = [(v, m) for v in views for m in v["missing"]]
+    miss_tr = "".join("<tr><td>%s</td><td>%s</td><td><code>%s</code></td></tr>" % (nm(v), esc(m["resource"]), esc(m["id"])) for v, m in miss) \
+        or '<tr><td colspan="3">No installed application is missing a component.</td></tr>'
     res_rows = []
     for v in views:
         for src in v["app"]["sources"]:
@@ -216,7 +219,7 @@ def main():
 <div class="panel">
 <p><b>What the evidence shows.</b> {tname} has {n} installed applications: {c_run} running, {c_err} in error, {c_att} with a warning, {c_dis} disabled, {c_oth} other. {head}.</p>
 <p><b>Why it matters.</b> An application in error or waiting for consent is a data source the customer believes is monitored but is not delivering.</p>
-<p><b>Result.</b> Status follows the Fluency 9 Applications page: the connector state, recent traffic through the application's sources and sinks, and whether its components exist and have ever carried data.</p>
+<p><b>Result.</b> Status follows the Fluency 9 Applications page: the connector state, recent traffic through the application's sources and sinks, and whether it has ever carried data. Output includes what its pipes pass to sinks it does not own.</p>
 <p><b>Evidence strength.</b> {strength}</p></div>
 <h2><span class="n">1</span>Installed applications</h2>
 <div class="tw"><table><colgroup><col style="width:28%"><col style="width:24%"><col style="width:20%"><col style="width:12%"><col style="width:16%"></colgroup><thead><tr><th>Application</th><th>Status</th><th>\u2193 In \u2191 Out, 24 h</th><th>Error bytes</th><th>Last active</th></tr></thead><tbody>{rows}</tbody></table></div>
@@ -225,6 +228,9 @@ def main():
 <div class="tw"><table><colgroup><col style="width:22%"><col style="width:24%"><col style="width:12%"><col style="width:42%"></colgroup><thead><tr><th>Application</th><th>Component</th><th>Error bytes</th><th>Error message</th></tr></thead><tbody>{err_tr}</tbody></table></div>
 <h2><span class="n">3</span>Warnings</h2>
 <div class="tw"><table><colgroup><col style="width:24%"><col style="width:22%"><col style="width:54%"></colgroup><thead><tr><th>Application</th><th>Reason</th><th>Detail</th></tr></thead><tbody>{warn_tr}</tbody></table></div>
+<h3>Missing components</h3>
+<div class="tw"><table><colgroup><col style="width:34%"><col style="width:22%"><col style="width:44%"></colgroup><thead><tr><th>Application</th><th>Component type</th><th>ID</th></tr></thead><tbody>{miss_tr}</tbody></table></div>
+<p class="small">The install created these components, but they no longer exist. Uninstall and install the application again to recreate them. They do not change an application's status.</p>
 <h2><span class="n">4</span>Resource sources: freshness</h2>
 <div class="tw"><table><colgroup><col style="width:60%"><col style="width:40%"></colgroup><thead><tr><th>Source</th><th>Newest dump written</th></tr></thead><tbody>{res_tr}</tbody></table></div>
 <p class="small">Informational only; it does not change an application's status.</p>
@@ -232,7 +238,7 @@ def main():
 <div class="foot"><h2><span class="n">6</span>Limits</h2><ul class="gaps">{limits}</ul>
 <h2><span class="n">7</span>Methodology</h2><p>Read-only calls through the {site} MCP connector against account <code>{tenant}</code> on {now} UTC, evaluated by scripts/evaluate_health.py ({mode}). Credentials in the raw result were removed before use. A per-application CSV accompanies this report.</p></div>
 </div></body></html>""".format(
-        css=CSS, pbar=pbar, title=esc(title), tname=esc(a.tenant_name), tenant=esc(a.tenant), now=now.strftime("%d %b %Y %H:%M"), site=esc(a.site), n=len(views),
+        css=CSS, miss_tr=miss_tr, pbar=pbar, title=esc(title), tname=esc(a.tenant_name), tenant=esc(a.tenant), now=now.strftime("%d %b %Y %H:%M"), site=esc(a.site), n=len(views),
         c_run=cnt["running"], c_err=cnt["error"], c_att=cnt["warning"], c_dis=cnt["disabled"], c_oth=cnt["other"], head=head[0].upper() + head[1:],
         kp=kp, warn_tr=warn_tr, rows=rows, err_tr=err_tr, res_tr=res_tr, actions="".join(actions),
         limits="".join("<li>%s</li>" % esc(x) for x in h["limits"]), mode=esc("state-only mode" if state_only else "full mode"),
