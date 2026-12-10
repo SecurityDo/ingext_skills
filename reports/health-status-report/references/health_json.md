@@ -19,11 +19,14 @@ Each application:
 | `application`, `instance`, `displayName`, `instanceName` | identity |
 | `state` | the connector state (`Running`, `Aborted`, `WaitingForConsent`, ...) |
 | `status` | `error`, `warning`, `disabled`, `other` or `running` |
-| `labels` | the reasons shown on the page, for example `Missing component`, `Inactive`, `Alert`, `No data in 30 days` |
+| `labels` | the reasons shown on the page, for example `Waiting for consent`, `Inactive`, `Alert`, `No data in 30 days` |
 | `new` | true when the application was added in the last 7 days (see SKILL.md, NEW tag) |
-| `history` | traffic history verdict, null without `--history` or for applications with no traffic view: `status` (`active`, `quiet`, `stopped`, `sparse`, `never`, `insufficient`), `days`, `activeDays`, `silentDays`, `longestGapDays` |
-| `signals` | which of Error, Missing component, Disabled source, Inactive, Alert, No data were raised |
-| `inputBytes`, `outputBytes`, `errorBytes` | 24 h totals (null when not applicable or in state-only mode) |
+| `newReason` | why it is NEW: `First seen in traffic on <date> (UTC)` or `Integration created on <date> (UTC)`; null when not NEW |
+| `firstSeenMs` | the first day with a value in the traffic history, epoch ms; null without history |
+| `missingComponents` | `resource` and `id` of each install action that names a component that no longer exists. Informational: never changes `status` or `signals` |
+| `history` | traffic history verdict, null without `--history` or for applications with no traffic view: `status` (`active`, `quiet`, `stopped`, `sparse`, `never`, `insufficient`), `days` (days with a value), `activeDays`, `silentDays`, `longestGapDays`, `seenDays` (days from the first value through the latest day) |
+| `signals` | which of Error, Waiting for consent, Disabled source, Inactive, Alert, No data were raised |
+| `inputBytes`, `outputBytes`, `errorBytes` | 24 h totals (null when not applicable or in state-only mode). `outputBytes` includes what the application's pipes pass to sinks it does not own |
 | `errorRows` | components with error bytes: `id`, `component` (type), `name`, `bytes` |
 | `errorMessages` | `kind` (`error` for an active error, `alert` for a past alert), `component` (id), `type`, `name`, `message`, `at` (epoch ms, alerts only) |
 | `lastActiveMs` | newest component activity, epoch ms (null if none or state-only) |
