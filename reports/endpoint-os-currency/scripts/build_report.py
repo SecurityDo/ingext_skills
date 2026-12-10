@@ -147,7 +147,8 @@ def parse_ts(v):
     if not v or not isinstance(v, str):
         return None
     try:
-        return datetime.datetime.fromisoformat(v.replace("Z", "+00:00")[:32]).replace(tzinfo=None)
+        # Defender writes 7 fractional digits; fromisoformat takes at most 6
+        return datetime.datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", v.replace("Z", "+00:00"))[:32]).replace(tzinfo=None)
     except ValueError:
         return None
 
@@ -180,7 +181,7 @@ def norm_falcon(b):
         build = to_int(b.get("os_build") or b.get("build_number"))
     prod = b.get("os_product_name") or b.get("os_version") or ""
     fam = family(b.get("platform_name") or b.get("os_version"))
-    return dict(host=b.get("hostname"), fam=fam, line=b.get("os_version") or "Unknown", product=prod, build=build, rev=rev,
+    return dict(id=b.get("device_id") or b.get("id"), ed=True, host=b.get("hostname"), fam=fam, line=b.get("os_version") or "Unknown", product=prod, build=build, rev=rev,
                 server=("server" in (b.get("os_version") or "").lower() or (b.get("product_type_desc") or "") in ("Server", "Domain Controller")) if fam == "windows" else None,
                 last=parse_ts(b.get("last_seen")), raw=(b.get("os_version") or ""))
 
@@ -189,7 +190,7 @@ def norm_s1(b):
     name = b.get("osName") or "Unknown"
     fam = family(b.get("osType") or name)
     line = re.sub(r"\s+(Home|Pro|Enterprise|Education|Standard|Datacenter|Essentials|N|multi-session)\b.*$", "", name)
-    return dict(host=b.get("computerName"), fam=fam, line=line, product=name, build=to_int(b.get("osRevision")) if fam == "windows" else None,
+    return dict(id=b.get("id"), ed=True, host=b.get("computerName"), fam=fam, line=line, product=name, build=to_int(b.get("osRevision")) if fam == "windows" else None,
                 rev=None, server=("server" in name.lower()) if fam == "windows" else None,
                 last=parse_ts(b.get("lastActiveDate")), raw=name)
 
@@ -215,9 +216,53 @@ def norm_o365(b):
         line = "Windows Server 2022"
     else:
         line = "Windows (build %d)" % build
-    return dict(host=b.get("displayName"), fam=fam, line=line, product=os_name + (" " + ver if ver else ""), build=build, rev=rev,
+    return dict(id=b.get("deviceId") or b.get("id"), ed=False, host=b.get("displayName"), fam=fam, line=line, product=os_name + (" " + ver if ver else ""), build=build, rev=rev,
                 server=(True if build == 20348 else None) if fam == "windows" else None,
                 last=parse_ts(b.get("approximateLastSignInDateTime")), raw=os_name)
+
+
+# Defender names the Windows release in osPlatform, and osBuild is often empty (about one Windows machine in ten),
+# so a named release gives the build when the field is missing. "Windows" and "Windows10" alone say nothing.
+DEFENDER_NAMED_BUILD = {"WindowsServer2025": 26100, "WindowsServer2022": 20348, "WindowsServer2019": 17763, "WindowsServer2016": 14393,
+                        "WindowsServer2012R2": 9600, "WindowsServer2012": 9200, "WindowsServer2008R2": 7601, "Windows7": 7601, "Windows8Blue": 9600,
+                        "WindowsXp": 2600, "Windows2003": 3790}
+
+
+def defender_family(platform):
+    p = (platform or "").lower()
+    if p.startswith("windows") and p != "windowsce":
+        return "windows"
+    if p in ("macos", "macosx"):
+        return "mac"
+    if p in ("android", "appleios", "ios", "ipados"):
+        return "mobile"
+    if "linux" in p or p in ("ubuntu", "debian", "centos", "fedora", "raspberrypios"):
+        return "linux"
+    return "other"
+
+
+def norm_defender(b):
+    plat = b.get("osPlatform") or "Unknown"
+    fam = defender_family(plat)
+    ver = str(b.get("version") or "")
+    build = to_int(b.get("osBuild")) or None          # 0 and None both mean "not reported"
+    if fam == "windows" and build is None:
+        build = DEFENDER_NAMED_BUILD.get(plat)
+    raw = plat
+    if fam == "mac":
+        m = re.search(r"(\d+)(?:\.\d+)*", ver)       # "Tahoe 26.6" -> 26, "12.0" -> 12; "Other" has no number
+        raw = "macOS %s" % m.group(1) if m else "macOS"
+    if fam == "windows":
+        srv = re.match(r"WindowsServer(\d{4})(R2)?$", plat)
+        line = ("Windows Server %s%s" % (srv.group(1), " R2" if srv.group(2) else "") if srv else
+                {"Windows11": "Windows 11", "Windows10": "Windows 10", "Windows7": "Windows 7", "Windows8Blue": "Windows 8.1", "WindowsXp": "Windows XP",
+                 "Windows2003": "Windows Server 2003"}.get(plat, "Windows (release not reported)" if plat == "Windows" else plat))
+    else:
+        line = plat
+    # the platform name says client or server; plain "Windows" says neither
+    server = (("server" in plat.lower() or plat == "Windows2003") if plat not in ("Windows", "WindowsCE") else None) if fam == "windows" else None
+    return dict(id=b.get("id"), ed=False, host=b.get("computerDnsName"), fam=fam, line=line, product=plat + (" " + ver if ver else ""), build=build, rev=None,
+                server=server, last=parse_ts(b.get("lastSeen")), raw=raw, onboarding=b.get("onboardingStatus") or "Unknown")
 
 
 def edition(product):
@@ -247,6 +292,8 @@ def support(r, as_of):
     if srv is None:
         ent = CLIENT if b in CLIENT else SERVER
     if b not in ent:
+        if b < 7601:
+            return "eol", "%s (build %d)" % (r["line"], b), None, "older than Windows 7 / Server 2008 R2; ended long ago"
         if not srv and 10240 <= b < 19044:
             return "eol", "Windows 10 (build %d)" % b, None, "older than 21H2; ended before 2023"
         if b > max(ent):
@@ -254,6 +301,9 @@ def support(r, as_of):
             return "supported", "%s (build %d, newer than the table)" % (r["line"], b), None, "build newer than the curated table; treated as a pre-release or new release, not as EOL"
         return "unknown", "%s build %d" % (r["line"], b), None, "build not in the curated lifecycle table"
     label, pro_end, ent_end = ent[b]
+    if not r.get("ed", True) and pro_end and ent_end and pro_end != ent_end and datetime.date.fromisoformat(pro_end) < as_of <= datetime.date.fromisoformat(ent_end):
+        # Home/Pro has ended but Enterprise/Education has not, and this source does not carry the edition.
+        return "verify", label, None, "Home/Pro support ended %s, Enterprise/Education runs to %s; this source does not carry the edition" % (pro_end, ent_end)
     end = ent_end if edition(r["product"]) == "ent" else pro_end
     if end is None:
         return "eol", label, None, "ended long ago; date not tracked"
@@ -284,8 +334,8 @@ def pill(st):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--source", required=True, choices=["falcon", "sentinelone", "office365"])
-    ap.add_argument("--dump", required=True)
+    ap.add_argument("--source", required=True, choices=["defender", "sentinelone", "falcon", "office365"])
+    ap.add_argument("--dump", required=True, action="append", help="a resource dump (jsonl.gz); repeat for a resource that has one dump per customer")
     ap.add_argument("--tenant", required=True)
     ap.add_argument("--tenant-name", required=True)
     ap.add_argument("--site", required=True)
@@ -295,16 +345,37 @@ def main():
     ap.add_argument("--stale-days", type=int, default=None, help="default 30 for EDR sources, 90 for office365")
     a = ap.parse_args()
     as_of = datetime.date.fromisoformat(a.as_of)
-    resource, norm, label = {"falcon": ("falconAgent", norm_falcon, "CrowdStrike Falcon sensor inventory (falconAgent)"),
+    resource, norm, label = {"defender": ("msDefenderMachine", norm_defender, "Microsoft Defender for Endpoint machine inventory (msDefenderMachine)"),
+                             "falcon": ("falconAgent", norm_falcon, "CrowdStrike Falcon sensor inventory (falconAgent)"),
                              "sentinelone": ("sentinelOneAgent", norm_s1, "SentinelOne agent inventory (sentinelOneAgent)"),
                              "office365": ("office365Device", norm_o365, "Entra device inventory (office365Device)")}[a.source]
     stale_days = a.stale_days or (90 if a.source == "office365" else 30)
-    try:
-        recs = [norm(b) for b in load_dump(a.dump, resource)]
-    except (OSError, ValueError, KeyError) as e:
-        sys.exit("cannot read the %s dump %s: %s" % (resource, a.dump, e))
+    recs, per_dump = [], []
+    for path in a.dump:
+        try:
+            part = [norm(b) for b in load_dump(path, resource)]
+        except (OSError, ValueError, KeyError) as e:
+            sys.exit("cannot read the %s dump %s: %s" % (resource, path, e))
+        per_dump.append(len(part))
+        recs += part
     if not recs:
         sys.exit("the %s dump is empty; nothing to report" % resource)
+    # One device in two dumps of the same resource is counted once, keeping its newest sighting.
+    best, dup = {}, 0
+    for r in recs:
+        k = r.get("id")
+        if k is None:
+            continue
+        if k in best:
+            dup += 1
+            if (r["last"] or datetime.datetime.min) <= (best[k]["last"] or datetime.datetime.min):
+                r["drop"] = True
+            else:
+                best[k]["drop"] = True
+                best[k] = r
+        else:
+            best[k] = r
+    recs = [r for r in recs if not r.get("drop")]
 
     now = datetime.datetime.combine(as_of, datetime.time())
     for r in recs:
@@ -360,11 +431,11 @@ def main():
 
     with open(a.csv, "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["host", "platform", "os_product", "os_line", "build", "revision", "support_status", "support_end", "currency", "last_seen", "stale", "note"])
+        w.writerow(["host", "platform", "os_product", "os_line", "build", "revision", "support_status", "support_end", "currency", "last_seen", "stale", "note", "onboarding"])
         for r in sorted(recs, key=lambda r: (order[r["status"]], r["slabel"], r["host"] or "")):
             w.writerow([r["host"], r["fam"], r["product"], r["line"], r["build"] if r["build"] is not None else "", r["rev"] if r["rev"] is not None else "",
                         r["status"], r["end"] or "", r["currency"], r["last"].date().isoformat() if r["last"] else "",
-                        "" if r["stale"] is None else ("yes" if r["stale"] else "no"), r["note"]])
+                        "" if r["stale"] is None else ("yes" if r["stale"] else "no"), r["note"], r.get("onboarding", "")])
 
     eol_n, soon_n = cnt.get("eol", 0), cnt.get("ending_soon", 0)
     worst = [(k[1], v) for k, v in sup_rows if k[0] == "eol"][:3]
@@ -382,6 +453,22 @@ def main():
     segs = [(st, cnt[st]) for st in order if cnt.get(st)]
     status_bar = ('<div class="bar">' + "".join('<i style="width:%.3f%%;background:%s" title="%s: %d"></i>' % (100.0 * n / total, bar_col[st], esc(STATUS[st][0]), n) for st, n in segs) + "</div>"
                   '<div class="legend">' + "".join('<span><em style="background:%s"></em>%s %s</span>' % (bar_col[st], esc(STATUS[st][0]), "{:,}".format(n)) for st, n in segs) + "</div>")
+    extra = ""
+    if a.source == "defender":
+        notonb = sum(1 for r in recs if r.get("onboarding") != "Onboarded")
+        extra += ("<li>Defender lists devices it has discovered as well as devices that run its sensor: {:,} of {:,} records are not Onboarded (can be onboarded, "
+                  "insufficient information or unsupported). They are counted, because an unmanaged machine on an old OS is part of the picture, and the CSV has an onboarding column.</li>").format(notonb, total)
+        nobuild = sum(1 for r in win if r["build"] is None)
+        extra += "<li>{:,} Windows record(s) report no build and name no release, so they show as Unknown build.</li>".format(nobuild) if nobuild else ""
+    if a.source in ("defender", "office365"):
+        extra += ("<li>This source does not carry the Windows edition. Where Home/Pro support has ended but Enterprise/Education support has not, the host shows as "
+                  "Verify SKU/edition rather than as end of support.</li>")
+    if len(a.dump) > 1:
+        extra += "<li>{} dumps were combined ({}).{}</li>".format(len(a.dump), ", ".join("{:,}".format(n) for n in per_dump) + " records",
+                                                                  " %d device(s) appeared in more than one dump and are counted once." % dup if dup else "")
+    elif dup:
+        extra += "<li>%d device(s) appeared more than once in the dump and are counted once.</li>" % dup
+    dumps_txt = "One resource dump" if len(a.dump) == 1 else "%d resource dumps (one per customer)" % len(a.dump)
     doc = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>
 {css}</style></head><body>
 <div class="hero"><div class="wrap"><div class="eyebrow">Endpoint OS currency</div><h1>{title}</h1>
@@ -391,7 +478,7 @@ def main():
 <div class="read"><b class="t">Read this first</b>
 <p><b>What the evidence shows.</b> {total} endpoints in the inventory; {nwin} run Windows. {eol_n} are on an OS that no longer receives security updates, led by {worst_txt}.</p>
 <p><b>Why it matters.</b> A host past end of support gets no security fixes, so the remedy is an OS upgrade or replacement, not a patch. Hosts on an older build within a supported OS line need patching.</p>
-<p><b>Result.</b> {eol_n} unsupported, {soon_n} with support ending within {soon} days, {behind_build} on an older build than the newest seen in this fleet, {stale_n} not seen in {stale_days}+ days (they may simply have missed updates).</p>
+<p><b>Result.</b> {eol_n} unsupported ({eol_stale} of them not seen in {stale_days}+ days), {soon_n} with support ending within {soon} days, {behind_build} on an older build than the newest seen in this fleet, {stale_n} not seen in {stale_days}+ days (they may simply have missed updates).</p>
 <p><b>Evidence strength.</b> Confirmed: the OS and build each sensor reported. Inferred: support dates, from a curated table dated {tbl}; "newest build" is the fleet maximum, not the vendor's latest. Unknown: ESU or extended-support contracts, Windows edition where the source carries none.</p></div>
 <h2><span class="n">1</span>Operating systems in use</h2>
 <div class="panel"><div class="fig"><div class="cap">Endpoints by OS line</div>{os_chart}</div></div>
@@ -407,14 +494,14 @@ def main():
 <div class="foot"><h2>Limits</h2><ul>
 <li>Only endpoints in the {label} appear. Machines without the sensor or enrolment are not covered; absence is not coverage.</li>
 <li>{excluded} endpoint(s) are not Windows (macOS, Linux, mobile) and get no build-currency view; they are listed in the inventory only.</li>
-<li>{unseen_n} record(s) carry no last-seen time, so they cannot be marked stale.</li>
+<li>{unseen_n} record(s) carry no last-seen time, so they cannot be marked stale.</li>{extra}
 <li>Builds are compared only within one OS line, never across lines. "Older patch" counts any revision below the newest seen, so a host one cumulative update behind is included.</li></ul>
-<h2>Methodology</h2><p class="small">One resource dump of {resource} was downloaded read-only through the {site} MCP connector and evaluated locally on {today}. Build numbers come from the sensor's own fields. Support dates come from the curated Windows lifecycle table in this skill (as of {tbl}); verify against Microsoft's lifecycle pages before quoting a date. A full per-host list is in the accompanying CSV.</p>
+<h2>Methodology</h2><p class="small">{dumps_txt} of {resource} downloaded read-only through the {site} MCP connector and evaluated locally on {today}. Build numbers come from the sensor's own fields. Support dates come from the curated Windows lifecycle table in this skill (as of {tbl}); verify against Microsoft's lifecycle pages before quoting a date. A full per-host list is in the accompanying CSV.</p>
 </div></div></body></html>""".format(
         css=CSS, status_bar=status_bar, title=esc(title), tname=esc(a.tenant_name), tenant=esc(a.tenant), label=esc(label), today=today, total="{:,}".format(total), nwin="{:,}".format(len(win)),
-        eol_n="{:,}".format(eol_n), soon_n="{:,}".format(soon_n), soon=SOON_DAYS, behind_build="{:,}".format(behind_build), stale_n="{:,}".format(stale_n),
+        eol_n="{:,}".format(eol_n), eol_stale="{:,}".format(sum(1 for r in recs if r["status"] == "eol" and r["stale"])), soon_n="{:,}".format(soon_n), soon=SOON_DAYS, behind_build="{:,}".format(behind_build), stale_n="{:,}".format(stale_n),
         stale_days=stale_days, worst_txt=esc(worst_txt), tbl=TABLE_AS_OF, kp=kp, os_chart=bars(top, "#1D4ED8"), sup_html=sup_html, worst_rows=worst_rows, more=more,
-        cur_html=cur_html or '<tr><td colspan="6">No Windows endpoints with a build number.</td></tr>', excluded=excluded, unseen_n=unseen_n, resource=resource, site=esc(a.site))
+        cur_html=cur_html or '<tr><td colspan="6">No Windows endpoints with a build number.</td></tr>', excluded=excluded, unseen_n=unseen_n, resource=resource, site=esc(a.site), extra=extra, dumps_txt=dumps_txt)
     with open(a.out, "w") as f:
         f.write(fb.apply_brand(doc))
     print("wrote", a.out, a.csv)

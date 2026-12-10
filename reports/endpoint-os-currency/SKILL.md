@@ -1,13 +1,13 @@
 ---
 name: endpoint-os-currency
-version: 1.0.0
+version: 1.1.0
 description: >-
   Produce an endpoint operating-system currency report for ONE Ingext/Fluency tenant: which OSes
   are running, which hosts are on an unsupported (end-of-support) Windows release, which are about
-  to be, and which are on an older build than the rest of the fleet. Reads one resource dump
-  through the tenant's MCP connector (CrowdStrike falconAgent, else sentinelOneAgent, else Entra
-  office365Device), evaluates it locally, and renders a self-contained HTML, a PDF and a per-host
-  CSV. USE THIS SKILL for "what OS versions do we have", "which machines are on an old Windows
+  to be, and which are on an older build than the rest of the fleet. Reads the endpoint inventory
+  through the tenant's MCP connector (Microsoft Defender msDefenderMachine or SentinelOne
+  sentinelOneAgent first, else CrowdStrike falconAgent, else Entra office365Device), evaluates it
+  locally, and renders a self-contained HTML, a PDF and a per-host CSV. USE THIS SKILL for "what OS versions do we have", "which machines are on an old Windows
   build", "are our endpoints up to date", "any end-of-life or unsupported OS", "old Windows 7 or
   Server 2012 boxes", "OS currency report". DO NOT use it for endpoint protection coverage gaps
   or for a single host (ingext-get-profile).
@@ -40,18 +40,25 @@ never as supported.
 |---|---|
 | Connector | The MCP connector the user names (for example Develop). Use its tools directly. |
 | Tenant | One account. Call `list_accounts` and match the user's name; stop if ambiguous. |
-| Source | One of the three below. Do not combine sources: a host in two inventories would be counted twice. |
+| Source | One of the four below. Do not combine sources: a host in two inventories would be counted twice. |
 
 ## Step 1 — Pick the source
 
 Call `list_data_tables` for the tenant, then `list_resource_dumps` (a resource that is not
-listed is absent). Use the first one present:
+listed is absent). Use the first tier that has a resource present:
 
-| Order | Resource | `--source` | What it carries |
+| Tier | Resource | `--source` | What it carries |
 |---|---|---|---|
-| 1 | `falconAgent` | `falcon` | OS name, edition, full build and patch revision, server vs workstation, last seen |
-| 2 | `sentinelOneAgent` | `sentinelone` | OS name and build number, no patch revision |
+| 1 | `msDefenderMachine` | `defender` | Platform (client vs server named), build number, named release (`25H2`, `1909`), last seen, onboarding status. No edition. Lists discovered devices as well as onboarded ones. |
+| 1 | `sentinelOneAgent` | `sentinelone` | OS name and build number, no patch revision |
+| 2 | `falconAgent` | `falcon` | OS name, edition, full build and patch revision, server vs workstation, last seen |
 | 3 | `office365Device` | `office365` | OS and version only: no edition, no server/client, and it lists stale and personal devices; the weakest source |
+
+Defender and SentinelOne are the preferred sources. A tenant normally has only one of them. If a
+tenant has both, run the report once for each and deliver two reports; never merge them, because
+a host in both would be counted twice. Tier 3 is a fallback only: use it for a tenant with no EDR,
+or when the user asks for mobile and personal devices that EDR does not see (then say so and run it
+as its own report).
 
 If none is present, stop and say the tenant has no endpoint inventory to assess. Say which source
 you used and why in the hand-off.
@@ -63,15 +70,22 @@ default `jsonl` format. Download the URL straight to disk with `curl -o WORKDIR/
 (it expires in 15 minutes; never read it into the conversation). Check that the file's line count
 equals the `count` that `list_resource_dumps` reported; a mismatch is a truncated download.
 
+A resource can have one dump per customer (for example two SentinelOne instances). Download every
+dump of the chosen resource, each to its own file, and pass them all to the build with a repeated
+`--dump`. A device that appears in more than one dump is counted once. Note each dump's age
+(`createdOn`) and say so in the hand-off: the dumps of different resources are written at
+different times.
+
 ## Step 3 — Build
 
 ```bash
-python3 scripts/build_report.py --source falcon --dump WORKDIR/dump.jsonl.gz \
+python3 scripts/build_report.py --source defender --dump WORKDIR/dump.jsonl.gz \
   --tenant acme --tenant-name "Example Corp" --site Develop \
   --out WORKDIR/report.html --csv WORKDIR/hosts.csv
 ```
 
-`--as-of` defaults to today. `--stale-days` defaults to 30 for the EDR sources and 90 for Entra.
+Repeat `--dump` for each dump of the resource. `--as-of` defaults to today. `--stale-days` defaults to 30 for
+the EDR sources (Defender, SentinelOne, Falcon) and 90 for Entra.
 
 ## Step 4 — Render and QA
 
@@ -98,7 +112,9 @@ text, tables inside the page); otherwise check in print media that each table ha
 - **Not assessed:** macOS at or above 14, Linux and mobile get inventory only. macOS below 14
   is flagged end of support.
 - A host that was not seen recently may simply have missed updates; the report counts these as
-  stale and the CSV marks them.
+  stale and the CSV marks them. The headline says how many of the unsupported hosts are stale: an
+  old inventory (Defender keeps machines for months) can hold many dead machines, so read the
+  unsupported count together with that figure.
 
 ## Accuracy discipline
 
@@ -111,6 +127,14 @@ text, tables inside the page); otherwise check in print media that each table ha
 - A build newer than the table (for example a pre-release build) is treated as supported and as
   current, and is labelled as newer than the table, so it cannot set the fleet's "newest".
 - Builds are compared only within one OS line.
+- **Defender specifics.** The platform name separates client from server, which resolves the builds
+  that are ambiguous elsewhere (14393, 17763, 26100). The build field is empty on roughly one
+  Windows machine in ten; a named release (for example `WindowsServer2012R2`) then supplies the
+  build, and a record that only says `Windows` or `Windows10` stays "Unknown build". Defender has
+  no edition, so a build whose Home/Pro support has ended but whose Enterprise/Education support
+  has not (Windows 11 24H2 in the last months of 2026) shows as "Verify SKU/edition", never as
+  end of support. Records that are not Onboarded (discovered, insufficient information, unsupported)
+  are counted and marked in the CSV; they are real machines but not necessarily managed ones.
 - Only hosts in the chosen inventory appear. Machines without the sensor are not covered; absence
   is not coverage.
 
