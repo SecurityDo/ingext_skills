@@ -1,6 +1,6 @@
 ---
 name: health-status-report
-version: 1.3.0
+version: 1.4.0
 description: >-
   Produce an Installed Applications Health report for ONE Ingext/Fluency tenant as HTML, PDF and a
   per-application CSV, using the same status logic as the Fluency 9 Applications page: each
@@ -28,12 +28,15 @@ The evaluation writes `health.json` before any report is built. Other skills reu
 that one. To get only the data, stop after Step 2.
 
 **Naming:** the Fluency 9 page calls the middle status Attention; this skill calls it **Warning**. It covers
-the same cases (inactive, missing component, waiting for consent) plus recent alerts, and `health.json` uses the key `warning`.
+the same cases (inactive, waiting for consent) plus recent alerts, and `health.json` uses the key `warning`. A missing component is
+no longer a Warning (see below).
 
 **NEW tag:** an application added in the last 7 days shows `[NEW]` before its name. It is decided from the
-traffic history (the application first appears within the last 7 days, trusted only when other applications have
-the full 30 days, so a brand-new tenant is not all NEW) and, for an application with no history, from the
-integration creation time that `scrub_config.py` keeps as `installedMs`. A NEW application is not judged for
+first day with traffic in the history (`seenDays`: the days from its first value through today; NEW when that is
+7 or fewer, trusted only when another application or pipe has the full 30 days, so a brand-new tenant is not all NEW),
+not from how many days have a value, and, for an application with no history, from the
+integration creation time that `scrub_config.py` keeps as `installedMs`. `newReason` says which ("First seen in
+traffic on <date> (UTC)" or "Integration created on <date> (UTC)") and is the tag's tooltip. A NEW application is not judged for
 inactivity (under 14 days of history) and is not flagged for having no data.
 
 ## Two modes
@@ -53,7 +56,7 @@ application with any of those still reads Running.
 |---|---|
 | **Error** | State `Aborted`, or an error message, or an `errorStates` entry with active `errors`. An alert is not an error. |
 | **Disabled** | Any source has `disable` set |
-| **Warning** | Inactive (see below), or a missing component, or state `WaitingForConsent`, or a component that raised an alert in the last 24 hours (every case that used to be called Attention, including Inactive, plus alerts) |
+| **Warning** | Inactive (see below), or state `WaitingForConsent`, or a component that raised an alert in the last 24 hours, or no data in the whole history window (every case that used to be called Attention, including Inactive, plus alerts) |
 | **Running** | Traffic in the last 24 hours, or connector state `Running` |
 | **Other** | Anything else |
 
@@ -61,7 +64,10 @@ State-only mode maps the connector state alone: `Running` is Running, `Aborted` 
 `WaitingForConsent` and `Inactive` are Warning, anything else is Other. Alerts are not visible in this mode.
 
 - **Traffic:** input is the 24-hour bytes received by the application's sources; output is the bytes
-  written by its sinks. A resource source (Office 365 resource watch, Qualys, LDAP, SentinelOne API and the
+  written by its sinks **plus what its pipes pass to sinks it does not own**. A pipe whose sinks are all outside the
+  application (for example the shared WindowsAudit sink, which carries no application label) shows up in none of the
+  application's own sinks, so its `pass` bytes count as the application's output; a pipe that also writes to one of
+  the application's own sinks is already counted there. This needs each pipe's `sinkIDs`, which `scrub_config.py` keeps. A resource source (Office 365 resource watch, Qualys, LDAP, SentinelOne API and the
   others in `NO_CONNECTION` in the script) does not count unless it is connected to a router. An
   application whose only sources are resource sources, or that has no sources, routers, pipes or sinks at all
   (for example the AI assistant), has no traffic view: In/Out, error bytes and last active show "-", and it is
@@ -77,9 +83,12 @@ State-only mode maps the connector state alone: `Running` is Running, `Aborted` 
   may not know about); if not, it can be removed. It needs `history.json` and at least 14 days of history; the
   recommended action is to confirm with the customer, then fix the sender or remove the application. Without `history.json`, only the connector state `Inactive` raises
   it. Detection is on whole days, so the earliest an outage shows is about 3 days.
-- **Missing component:** a pending `action` names a resource that is not a live component. Resource types
-  `collector`, `datalakeIndex`, `resourceGroup` and `routerSource` are ignored; a `routerPipe` id is split
-  on `-` first; an `invitation` counts only while the state is `WaitingForConsent`.
+- **Missing component:** a pending `action` names a resource that is not a live component. Only a reinstall
+  recreates it, so it is **listed, not warned**: it appears in `missingComponents` and in the report's "Missing
+  components" table, and never changes the status or the signals (a pending consent is its own Warning). Resource
+  types `collector`, `datalakeIndex`, `invitation`, `resourceGroup` and `routerSource` are ignored; a `routerPipe` id
+  is `<router ID>-<pipe ID>` and matches a pipe whose ID is the id or its suffix after a hyphen, since either ID may
+  contain a hyphen.
 - **Error bytes** are shown per component but do not change the status, as on the page.
 - **Resource feeds** (optional `list_resource_dumps`): each feed's age and record count. A feed is stale
   when its dump is over a day old or has no records. This is informational and never changes a status: a
@@ -113,16 +122,21 @@ then delete the raw file.
 | full | `list_connector_config(account)`; the result is large, so the harness saves it to a file | `python3 scripts/scrub_config.py --config RAW.json --out WORKDIR/apps.json`, then delete RAW |
 | state only | `list_connectors(account)` | `python3 scripts/reduce_connectors.py --raw RAW.json --out WORKDIR/connectors.json`, then delete RAW |
 | both, optional | `list_resource_dumps(account)` | save as `WORKDIR/dumps.json` |
-| full, recommended | two `prom_query_range` calls (below), `from` `-30d`, `to` `now`, `interval` `1d` | save each result to a scratch file, then `python3 scripts/reduce_history.py --raw R1.json --raw R2.json --out WORKDIR/history.json` |
+| full, recommended | three `prom_query_range` calls (below), `from` `-30d`, `to` `now`, `interval` `1d` | save each result to a scratch file, then `python3 scripts/reduce_history.py --raw R1.json --raw R2.json --raw R3.json --out WORKDIR/history.json` |
 
-The two history queries (platform metrics, read-only; the application label matches the connector's `application`):
+The three history queries (platform metrics, read-only; the application label matches the connector's `application`):
 
 ```
 sum by (application) (increase(platform_component_bytes{component="datasource", action="input"}[1d]))
 sum by (application) (increase(platform_component_bytes{component="datasink", action="output"}[1d]))
+sum by (id)          (increase(platform_component_bytes{component="pipe", action="pass"}[1d]))
 ```
 
-The metric is per application, not per instance, so two instances of one application are summed. If the call
+The first two are per application, not per instance, so two instances of one application are summed. The third is per
+pipe, by ID: `evaluate_health.py` adds the pass bytes of each application's delivering pipes (see Traffic) to its
+output. `reduce_history.py` puts each point in the slot of its own day, so a series that ended weeks ago does not look
+like one that started recently. If the third query fails, run the other two: the history then lacks pipe output and an
+application that writes only to a shared sink can read as having no data. If the call
 fails, skip it and say so: the report then raises Inactive only from the connector state.
 
 If a result arrives inline instead of as a file, write it to a scratch file outside `WORKDIR` and run the
@@ -175,7 +189,7 @@ If you cannot look at the pages, say so in the hand-off.
 ## Accuracy discipline
 
 - Only the latest alert of each error state is kept, so alert history is not shown.
-- The Error, Disabled and Missing paths are verified on synthetic data built from a real result, not on a
+- The Error and Disabled paths are verified on synthetic data built from a real result, not on a
   real failing application: no tenant tested had an error state.
 - Quote counters; do not paraphrase them.
 
