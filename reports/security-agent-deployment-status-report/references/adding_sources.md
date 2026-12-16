@@ -17,13 +17,18 @@ that account's run, so one sources file serves accounts with different inventori
 | `host` | yes | Field path holding the hostname, or a list of paths tried in order. It is normalized: lowercased, DNS suffix and trailing `$` removed; an IP address is kept whole. A list value, or a list serialized in a string (`"['a.corp', 'b.corp']"`), gives its first element. |
 | `deviceId` | no | Field path holding the **Entra device ID**. Only that identifier may go here. |
 | `idAuthority` | no | `true` on the one source whose hostname wins when device IDs match. Normally Entra ID. |
-| `os` | yes | Field path holding the OS name. The first source in list order that has one wins. |
-| `deviceType` | no | Field path holding a device type such as `Firewall` or `UPS`. Any value that is not a computer type makes the device a network device. |
+| `os` | yes | Field path holding the OS name, or a list of paths tried in order. The first source in list order that has one wins. |
+| `deviceType` | no | Field path, or list of paths, holding a device type such as `Firewall` or `UPS`. A type that is not a computer means the device can't run an agent. |
 | `lastSeen` | yes | Field path holding the last-seen timestamp: ISO 8601, or epoch milliseconds. |
 | `staleDays` | no | Activity window for this source; defaults to the top-level `staleDays`. Use it for a source that sees devices periodically, like a pentest. |
 | `ip` | no | Field path holding the device's internal IP address, or a list of paths. A path through a list takes every element: `ipAddresses.ipAddress` is each interface's address. On an agent source it builds the IP index that discovery hosts match against. Loopback, link-local and multicast addresses are ignored. |
+| `mac` | no | Field path, or list of paths, holding MAC addresses in any format. A scanned host with the same MAC as exactly one known device is that device, and a different MAC blocks a match by IP. |
+| `externalIp` | no | Field path, or list of paths, holding the public IP the device was seen behind. Private addresses repeat between sites, so when there is no MAC to compare, a different public IP blocks a match by IP. |
 | `key` | no | Field path that identifies one device within this source, when the hostname can't. Records with the same key are one device, e.g. one IP across several pentests. |
-| `matchIp` | no | `true` for a source whose hosts may lack a usable name, typically a network scanner. Its devices are matched by name first, then by IP against the other sources' `ip`. |
+| `matchIp` | no | `true` for a source whose hosts may lack a usable name, typically a network scanner. Its devices are matched by name first, then by MAC and IP against the other sources. |
+| `link` | no | For a scanner that knows the agent record of a device: `{"field": "agentId", "source": "SentinelOne", "sourceField": "id"}`. The device is filed under the host of that record. Ignored when that source isn't in the run. |
+| `verdict` | no | For a scanner that says whether a device can run an agent: `{"field": "managedState", "supported": [...], "unsupported": [...], "unknown": [...]}`, listing the field's values. It decides the status only for devices that no inventory has. |
+| `networks` | no | For a scanner that knows each device's network. Adds the table of networks with gaps. See "Networks" below. |
 | `discovery` | no | `true` for a source that finds devices by scanning the network. It gets its own panel, and devices found only by it are counted as "in no other inventory". |
 | `weaknesses` | no | Field path holding a per-host count of weaknesses or vulnerabilities. Shown in the device list and used to rank gaps. |
 | `confirmedWeaknesses` | no | Field path holding the per-host count of weaknesses the scanner confirmed or exploited. |
@@ -90,6 +95,7 @@ Typical vendor field names to look for (always confirm with `fields`):
 | CrowdStrike Falcon hosts | `hostname` | `last_seen` | `os_version` / `platform_name` | none: Falcon's `device_id` is its own ID, so leave `deviceId` out |
 | Active Directory computers | `name` / `dNSHostName` | `lastLogonTimestamp` | `operatingSystem` | none |
 | Defender machines, every interface IP | `computerDnsName` | `lastSeen` | `osPlatform` | `aadDeviceId`; `ip`: `["lastIpAddress", "ipAddresses.ipAddress"]` |
+| SentinelOne Ranger devices (`sentinelOneRangerDevice`) | `hostnames`, `key: "id"` | `lastSeen` | `osName` | none; `link` on `agentId` |
 | Horizon3 NodeZero hosts (`horizon3Host`) | `["DNSHostnames", "Hostname"]`, `key: "IP"` | `pentest.completedAt` | `OS` | none |
 
 Hostnames in `DOMAIN\name` form, or anything else plain normalization doesn't handle, need an
@@ -126,21 +132,41 @@ also brings three problems, and each one has a setting:
   IP. If several devices hold that IP, there is no match. A host that matches nothing is listed by
   its IP address. Give an agent source every interface address where it has them: a scanner often
   sees a server's second network card.
-- **Things that can't run an agent.** Firewalls, switches, power units, printers and server
-  management cards are classed as network devices (from `deviceType` or the OS string) and counted
-  as "no agent expected". Hosts with no detectable OS are "unidentified": they are listed for the
-  client to identify, but kept out of the percentages.
+- **Things that can't run an agent.** Firewalls, switches, power units and server management cards are
+  classed as network devices; phones, printers, cameras and similar as other devices. Both count as "no
+  agent expected". The class comes from the scanner's `verdict`, `deviceType`, the OS string, or a name
+  such as `idrac-...`. Hosts with no detectable OS are "unidentified": they are listed for the client to
+  identify, but kept out of the percentages.
 
 Also set `staleDays` to the scan cadence (the Horizon3 default is 90, the plugin's window), so a
 host seen in the last scan is not inactive. Filter out scan types that don't describe the internal
 network: Horizon3's external, cloud, phishing and web-app pentests are excluded by
 `pentest.opType`.
 
+**Source order matters for scanners.** A scanner's hosts are matched to the agent inventories first, then to
+the scanners listed before it. Put the one with the best identity data first: Ranger (MAC address,
+agent ID) comes before Horizon3 (often only an IP), so a host both found is one device.
+
+**Networks.** `networks` takes field paths of the device record: `gateway` (required), `externalIp` and
+`subnet`. Devices are grouped by gateway and public IP, because many sites use the same private
+ranges. The optional `inventory` names a second resource that describes the networks:
+
+| key | meaning |
+|---|---|
+| `resource` | its resource type, e.g. `sentinelOneRangerGateway`. Download its dump like any other |
+| `gateway`, `externalIp` | the fields that match the device's gateway and public IP |
+| `name` | the network's name, shown when filled |
+| `agents`, `scanners` | number of agents and connected scanners |
+| `scanAllowed` | `false` when scanning is switched off for the network |
+
+Without that dump the table still renders, without the scanner column.
+
 ## Layout limits
 
 - **Up to 3 sources:** the compact layout. The panels sit two per row.
 - **4 sources:** the presence matrix and device-type panels go full width.
-- **5 or more sources:** the device-list columns get narrow. Drop the sources that add little, or
+- **5 sources** (all the defaults): the device list switches to tighter columns.
+- **6 or more sources:** the device-list columns get too narrow. Drop the sources that add little, or
   split the report.
 
 The counts are of the sources used in the run, so a configured source that an account doesn't have

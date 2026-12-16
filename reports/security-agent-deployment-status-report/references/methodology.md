@@ -64,16 +64,33 @@ weakness counts come from its most recent record.
 - A vendor's own agent or device ID must not go in `deviceId`.
 - Records without a matching ID fall back to the normalized hostname.
 
-**Name and IP matching for discovery sources** (`matchIp`). A unit of such a source is filed under
-the first of these that applies:
+**Matching for discovery sources** (`matchIp`). A unit of such a source is filed under the first of
+these that applies:
 
 | rule | how |
 |---|---|
 | 1 | the authority hostname for a known device ID |
-| 2 | its **consistent name**, if another source knows that name |
-| 3 | the one hostname that another source lists at the same IP (every address the sources' `ip` paths give, e.g. all of a Defender machine's interfaces; loopback and link-local addresses are ignored; an IP held by several devices matches nothing) |
-| 4 | its consistent name, unknown elsewhere |
-| 5 | its IP address |
+| 2 | the host of the agent record it links to (`link`; for Ranger, `agentId` = the SentinelOne agent's `id`) |
+| 3 | its **consistent name**, if an earlier source knows that name |
+| 4 | the one device with the same MAC address |
+| 5 | the one hostname that an inventory lists at the same IP (every address the sources' `ip` paths give, e.g. all of a Defender machine's interfaces; loopback and link-local addresses are ignored; an IP held by several devices matches nothing) |
+| 6 | the one device that an earlier scanner found at the same IP, unless one is a computer and the other can't run an agent |
+| 7 | its consistent name, unknown elsewhere |
+| 8 | its IP address. Two devices that share one get a suffix: `10.0.0.1 (aa:bb:cc)` (start of the MAC) or `10.0.0.1 (Horizon3)` |
+
+Rules that keep different machines apart:
+- **An IP match needs no contradiction.** When both sides have a MAC address, they must share one. When
+  they can't be compared, and both sides have a public IP, they must share one of those. DHCP and
+  VPN pools reuse addresses, and many sites use the same private ranges, so an IP alone proves little.
+- **A MAC that several devices report matches nothing.** VPN clients and docks give many machines the
+  same MAC. Placeholder MACs are ignored.
+- **Generic names** (`localhost`, or one name on three or more scanned devices) are not used as names.
+- **When in doubt, devices stay separate.** Listing one machine twice is a smaller error than hiding an
+  unprotected one. `facts.sharedAddresses` lists the gap devices this may have happened to.
+
+**A second record without a MAC.** Ranger can list a device it knows by MAC a second time, without
+one, at the same IP and public IP. Such a record is folded into the first. Its own OS guess and verdict
+are dropped; they are often wrong.
 
 A consistent name comes from the first `host` path that gives the same name in every record of the
 unit. A name that changes between pentests is not trusted for matching. The names a unit was
@@ -96,27 +113,39 @@ either. The class is chosen in this order:
 
 | class | rule |
 |---|---|
-| Network device | the device type is not a computer type, or the OS or device type names a network product (firewall, switch, UPS, PDU, printer, iDRAC, FortiOS, APC, Cisco, ... as whole words) |
-| Server | OS contains `server` |
+| Other device | the OS or device type names a phone, tablet, printer, camera, TV, storage appliance or similar |
+| Network device | the device type is not a computer type, or the OS or device type names a network product (firewall, switch, UPS, PDU, iDRAC, FortiOS, APC, Cisco, ... as whole words) |
+| Server | every OS the source suggests is a server. NodeZero can report "Windows 11 Build 26100, Windows Server 2025", which is a workstation as often as a server |
 | Linux | OS contains linux, ubuntu, centos, red hat, rhel, debian, suse, rocky or alma |
 | Workstation | any other OS |
 | Unknown | no OS and no device type from any source |
 
-The keyword lists live in `NETWORK_WORDS` and `CLASS_KEYWORDS` in the script.
+For a device that no inventory has, two more hints apply:
+- **Its name.** `idrac-`, `ilo-`, `ipmi-`, `pdu-` and `ups-` are network devices; factory printer names
+  (`brw` / `npi` / `hp` + hex, `mfp` + digits) and docks are other devices. Server management cards run
+  embedded Linux, so scanners report them as Linux servers. A device listed by its address needs more
+  than half of the names it was seen under to agree.
+- **Its address.** An unidentified host at the address of a known gateway is a network device.
+
+The keyword lists live in `NETWORK_WORDS`, `OTHER_WORDS`, `NAME_CLASSES` and `CLASS_KEYWORDS` in the
+script.
 
 **Status.** The first matching rule wins:
 
 | status | rule |
 |---|---|
 | Inactive | not active in any source; excluded from every total |
-| No agent expected | no required source has the device, and it is a network device |
-| Unidentified | no required source has the device, and no source reports an OS (in practice a host only a scanner found) |
+| No agent expected | no required source has the device, and it is a network device or other device, or a scanner's verdict says it can't run an agent |
+| Unidentified | no required source has the device, and no source reports an OS, or a scanner's verdict is "unknown" (in practice a host only a scanner found) |
 | Not assessed | no required source is usable in this run |
 | Missing agent | at least one **required** source is missing |
 | Agent not reporting | every required source is present, and at least one is stale |
 | Compliant | every required source is active |
 
-Reference sources such as Entra ID and Horizon3 never make a device non-compliant. They help with
+A scanner's verdict (`verdict`) counts only for devices that no inventory has. Once an agent or
+Entra ID record exists, that record decides.
+
+Reference sources such as Entra ID, Ranger and Horizon3 never make a device non-compliant. They help with
 matching and appear as context columns.
 
 **Totals.** "Active devices" counts the agent-assessment scope: Compliant, Missing agent, Agent not
@@ -135,7 +164,8 @@ is true:
 - the dump is empty;
 - no record matches the filter;
 - no record was seen within the source's `staleDays`;
-- the host (or key) field is empty on every record.
+- the host (or key) field is empty on every record;
+- its records have a shape the script can't process.
 
 Each of these points to a missing or broken integration or a wrong filter, not to missing agents.
 Counting such a source would mark every device as missing that agent, so it is left out instead.
@@ -159,8 +189,8 @@ The script exits 0 in all these cases. Only an invalid sources file stops it.
 
 | file | contents |
 |---|---|
-| `facts.json` | totals, per-source coverage, issues (with device-class split, reference absence and weakness counts), presence patterns, inactive breakdown, device-class breakdown, discovery breakdown, matching counts, source health, sources left out, default narrative |
-| `devices.csv` | every device: host, OS, class, status, issue, active-in, per source the state and latest last-seen, then IPs, other names seen, weaknesses and confirmed weaknesses |
+| `facts.json` | totals, per-source coverage, issues (with device-class split, reference absence, weakness and not-seen-recently counts), presence patterns, inactive breakdown, device-class breakdown, discovery breakdown, networks, shared addresses, matching counts, source health, sources left out, default narrative |
+| `devices.csv` | every device: host, OS, class, status, issue, active-in, per source the state and latest last-seen, then IPs, other names seen, weaknesses, confirmed weaknesses, device type, MACs, network and latest last-seen in any source |
 | `<stem>.html` | the report, which prints to US Letter |
 
 ## Data pitfalls in the default sources
@@ -195,6 +225,23 @@ The script exits 0 in all these cases. Only an invalid sources file stops it.
   device. `lastIpToMgmt` is the address the agent last used to reach the console. A multi-homed
   server (a hypervisor, say) is matched on that address only, so a scanner that saw its other
   interface lists that interface as a separate host.
+- **Ranger** (`sentinelOneRangerDevice`) holds every device the SentinelOne agents see on their own
+  networks:
+  - **`managedState`** is the verdict. `Secured` has a SentinelOne agent, `Unsecured` could run one and
+    doesn't, `Unsupported` can't, `Unknown` is undecided. It says nothing about Defender, so an
+    `Unsecured` device can still run Defender.
+  - **Secured devices** carry the `agentId` of their SentinelOne agent. On both tenants checked, every
+    one matched an agent.
+  - **OS and type are guesses** from network traffic. Printers and server management cards can come out
+    as Windows or Linux servers.
+  - **It reaches beyond the client.** A laptop on a home, hotel or job-site network reports its
+    neighbours. The network table shows these as networks with at most one managed device.
+  - **The window is short.** Only devices seen in the last day or so are in a dump. A device that is
+    switched off is missing from Ranger, not gone.
+  - **One console.** An account with several SentinelOne consoles may have Ranger from only one.
+- **Ranger gateways** (`sentinelOneRangerGateway`) describe the networks. `agentPercentage` is the
+  network's share of all the account's agents, not the share of its devices that are covered. Don't
+  report it as coverage. The plugin skips both Ranger resources when the account has no Ranger license.
 - **Horizon3** (`horizon3Host`) holds one record per host per pentest, for every finished pentest in
   the plugin's window (90 days by default):
   - Hosts often carry no name. Server management cards and power units are reported under a
@@ -220,8 +267,9 @@ normalization. It was checked on one tenant against the same snapshot:
 - Every device in the attention list matches a search-based implementation of the same rules: same
   host, same OS and same state in every source.
 
-The discovery-source rules (keyed units, IP matching, network-device and unidentified statuses), the
-per-source windows and the partial-data handling are additions the FPL report does not have. On one
+The discovery-source rules (keyed units, linked agents, MAC and IP matching, verdicts, networks, and the
+"no agent expected" and unidentified statuses), the per-source windows and the partial-data handling
+are additions the FPL report does not have. On one
 tenant, the original three-source configuration gave the same results as the previous version: the
 device rows, totals, issues, presence patterns and device-class split were all identical. The
 deliberate differences are these:
