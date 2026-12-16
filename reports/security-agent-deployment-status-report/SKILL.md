@@ -1,15 +1,15 @@
 ---
 name: security-agent-deployment-status-report
-version: 1.1.0
+version: 1.2.0
 description: >-
   Build a client-ready security agent deployment status report (HTML + PDF + device CSV) for a
   Fluency / Ingext account from its resource dumps, processed locally in Python. No FPL report,
   processor or search queries are needed. Compares endpoint agent inventories (by default
-  SentinelOne, Microsoft Defender for Endpoint and Entra ID) per device, and adds hosts that
-  Horizon3.ai NodeZero pentests found on the network. Shows coverage, devices missing an agent,
-  agents that stopped reporting, unidentified hosts and next steps. Runs with whatever inventories
-  the account has: a missing one is left out and the report says so. Sources are set in
-  sources.json, so adding an inventory (Intune, CrowdStrike, a network scanner) is a config change.
+  SentinelOne, Microsoft Defender for Endpoint and Entra ID) per device, and adds hosts found on the
+  network by SentinelOne Ranger and Horizon3.ai NodeZero pentests. Shows coverage, devices missing
+  an agent, silent agents, unidentified hosts, networks with gaps and next steps. Runs with whatever
+  inventories the account has: a missing one is left out and the report says so. Sources are set in
+  sources.json, so adding one (Intune, CrowdStrike, a network scanner) is a config change.
   Triggers: "agent deployment status for account X", "EDR coverage report", "which devices are
   missing SentinelOne / Defender", "deployment gap report". Do NOT use to run an existing FPL report
   (use fluency-report) or for a one-off datalake query (use ingext-kql).
@@ -56,15 +56,23 @@ Work in a fresh directory, e.g. `./deployment_status_<account>_<yyyymmdd>/`. Dum
 | SentinelOne | `sentinelOneAgent` | required agent |
 | Defender | `msDefenderMachine` | required agent |
 | Entra ID | `office365Device` | reference inventory; its device ID lines up renamed machines |
+| Ranger | `sentinelOneRangerDevice` | reference, **discovery**: devices SentinelOne Ranger sees on the networks around the SentinelOne agents. Says which devices can run an agent |
+| Ranger (networks) | `sentinelOneRangerGateway` | optional detail for the network table: how many scanners each network has |
 | Horizon3 | `horizon3Host` | reference, **discovery**: hosts NodeZero internal pentests found on the network |
 
-Horizon3 needs only `horizon3Host`. Its weaknesses, pentests and action logs are not used.
+- **Ranger is licensed separately.** Many SentinelOne accounts have no Ranger dumps. That is normal.
+- **The gateway dump is not a source of its own.** Ranger's `networks.inventory` setting names it. Without it, the network
+  table still renders and leaves out the scanner column.
+- **Horizon3 needs only `horizon3Host`.** Its weaknesses, pentests and action logs are not used.
+
+Any of these can be missing, in any combination. The report runs on what is there.
 
 ## Steps
 
 ### 1. Find the dumps
 
-Call `list_resource_dumps` with the account. For each source's `resource`:
+Call `list_resource_dumps` with the account. For each source's `resource`, and for
+`sentinelOneRangerGateway`:
 
 - Note every entry. A resource with several integrations (customers) has one dump per customer.
   Download all of them, except a dump whose `dayIndex` is more than 48 hours older than the newest
@@ -124,7 +132,9 @@ These are data problems, not missing agents, so the script never counts them aga
 - skipped lines.
 
 The last line says what the report covers. If no required source is usable, the report still
-renders but only lists the inventories; it does not assess agent coverage. Tell the user.
+renders but only lists the inventories; it does not assess agent coverage. Tell the user. If the only
+usable source is one agent inventory, the report can only show agents that stopped reporting: nothing
+else lists the devices that never had the agent. The report says so; repeat it in your reply.
 
 **Look for throwaway machines.** Check whether one name pattern dominates an agent source's active
 hosts: many records named `<prefix>-<random id>`, or far more active records than real machines. These
@@ -145,11 +155,14 @@ sources it left out. It always writes:
 - `<work>/facts.json`: every number on the page, the source health, the sources left out
   (`unavailableSources`), the discovery breakdown and the default narrative;
 - `<work>/devices.csv`: every device with its status, per-source state and last-seen time, IPs,
-  other names seen and weakness counts;
+  other names seen, weakness counts, device type, MAC addresses, network and latest last-seen time;
 - `<work>/security_deployment_status.html`, with `assets/logo2.png` copied next to it.
 
 The report lists every device that needs attention. For a very long list, `--max-listed N` caps it
-in the report; `devices.csv` always has every device.
+in the report; `devices.csv` always has every device. Network scanners can add hundreds of
+unidentified hosts. They come last in the list, so set N to the number of devices missing an agent
+or not reporting (`totals.missingAgent + totals.agentNotReporting`) to list every gap and leave only
+the unidentified hosts to the CSV.
 
 ### 5. Write the narrative
 
@@ -183,21 +196,41 @@ default narrative is kept. Rules:
 - **Reference hint.** `listedNotInReference` counts the gap devices that are absent from a
   reference inventory such as Entra ID. These are often unmanaged or off-domain machines, which is a
   useful hint for the steps.
-- **Discovery (Horizon3).** `facts.discovery` breaks down the hosts NodeZero found:
-  - `byStatus` shows how many run the agents, could run one but have none, are unidentified, or are
-    network devices;
-  - `notInInventories` counts hosts that appear in no other inventory;
+- **Check that a gap is still there.** Before telling the client to install an agent, look at:
+  - `notSeenRecently` on each issue: gap devices nothing has seen within the report window. They count
+    as active only because Horizon3 looks back 90 days. Ask whether they are still in use. The
+    `lastSeen` column in `devices.csv` shows which ones;
+  - the other agent's state: "Missing SentinelOne" includes devices where Defender is `stale`. Don't
+    write that those run Defender;
+  - `sharedAddresses`: gap devices known only by an address that a device with a working agent also
+    uses. They may be the same machine, for example a laptop on a changing VPN address.
+- **Discovery (Ranger, Horizon3).** `facts.discovery` has one entry per scanner:
+  - `byStatus` shows how many of its hosts are compliant, missing an agent, unidentified, or can't run one;
+  - `noAgent` counts hosts that could run an agent and have none; `noAgentNotInInventories` those that
+    are in no other inventory either;
+  - `noAgentExpectedByClass` splits the devices that can't run an agent;
   - `attentionWithWeaknesses` / `attentionWithConfirmed` count gap devices with NodeZero weaknesses.
+- **Networks (Ranger).** `facts.networks` groups Ranger's devices by gateway and public IP:
+  - a network with many gaps and several managed devices is a good place to start;
+  - `managed` of 0 or 1 often means a home, guest, job-site or other company's network that one laptop
+    visited. Ask who owns it; don't call its devices the client's gaps. `missingOnLightlyManaged`
+    counts the gaps on such networks;
+  - `notScanned` lists networks where Ranger has no connected scanner.
 
   Gaps with confirmed weaknesses, domain controllers, hypervisors and backup servers come first.
   Hedge what the data can't prove:
   - a host listed only by IP address may be a second network interface of a server that already
     has an agent;
   - the device class comes from the OS string, and NodeZero often reports just "Microsoft Windows";
+  - a Linux "server" that only a scanner saw may be an appliance or camera. Ranger guesses the OS from
+    network traffic;
   - a name in "names seen" is what NodeZero reported, not a verified hostname.
-- **Unidentified hosts** (no OS detected) and **network devices** (firewalls, switches, power
-  units) are outside the percentages. Ask the client to identify the former. Don't call the latter
-  gaps.
+- **Unidentified hosts** and **devices that can't run an agent** (firewalls, switches, power units,
+  server management cards, phones, printers, cameras) are outside the percentages. Ask the client to
+  identify the former. Don't call the latter gaps.
+- **A scanner added since the last report** lowers the percentage, because it finds unprotected
+  devices no inventory had. Say that coverage is now measured against more devices, not that it got
+  worse.
 
 ### 6. PDF and review
 
@@ -207,7 +240,8 @@ It produces US Letter with the same CSS as the HTML, so the two match. If Playwr
 installed Chrome by itself. If that is not possible, deliver the HTML.
 
 Layout:
-- The first pages hold the KPIs, summary, panels, next steps and the discovery panel.
+- The first pages hold the KPIs, summary, panels, next steps, one discovery panel per scanner, and the
+  table of networks with gaps.
 - The method and device list start on a new page.
 
 If you can rasterise the pages, look at them before handing over:

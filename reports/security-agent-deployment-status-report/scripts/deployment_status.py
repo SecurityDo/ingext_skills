@@ -42,17 +42,43 @@ EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 # Device class from the OS string (and a source's device-type field). Network devices are matched as
 # whole words; the other classes as case-insensitive substrings, first class wins.
-NETWORK_CLASS, UNKNOWN_CLASS, DEFAULT_CLASS = "Network device", "Unknown", "Workstation"
-NETWORK_WORDS = ["firewall", "router", "switch", "ups", "pdu", "power device", "printer", "camera", "voip",
+NETWORK_CLASS, OTHER_CLASS, UNKNOWN_CLASS, DEFAULT_CLASS = "Network device", "Other device", "Unknown", "Workstation"
+NO_AGENT_CLASSES = (NETWORK_CLASS, OTHER_CLASS)
+NETWORK_WORDS = ["network", "firewall", "router", "switch", "ups", "pdu", "power device",
                  "access point", "fortios", "fortigate", "fortinet", "apc", "aos", "cisco", "ios-xe", "nx-os",
                  "junos", "pan-os", "panos", "routeros", "mikrotik", "edgeos", "sonicos", "idrac", "ilo", "ipmi",
-                 "netscaler", "big-ip", "meraki", "aruba", "ubiquiti", "unifi", "synology", "qnap"]
-NETWORK_RE = re.compile(r"(?<![a-z0-9])(?:" + "|".join(map(re.escape, NETWORK_WORDS)) + r")(?![a-z0-9])")
+                 "netscaler", "big-ip", "meraki", "aruba", "ubiquiti", "unifi"]
+OTHER_WORDS = ["printer", "camera", "ipnc", "voip", "phone", "mobile", "tablet", "watch", "tv", "audio visual",
+               "synology", "qnap"]
+
+
+def word_re(words):
+    return re.compile(r"(?<![a-z0-9])(?:" + "|".join(map(re.escape, words)) + r")(?![a-z0-9])")
+
+
+NETWORK_RE, OTHER_RE = word_re(NETWORK_WORDS), word_re(OTHER_WORDS)
+# Names that give away hardware a scanner mistakes for a computer. Server management cards run embedded
+# Linux, so they look like Linux servers. Used only for devices that no inventory has.
+NAME_CLASSES = [
+    (NETWORK_CLASS, re.compile(r"(?:^|[-_])(?:i?drac|ilo|ipmi|bmc|cimc|pdu|ups)\d*(?:[-_]|$)")),
+    (OTHER_CLASS, re.compile(r"^(?:br[wn][0-9a-f]{12}|npi[0-9a-f]{6}|hp[0-9a-f]{6}|mfp\d+)$|smart dock")),  # printers, docks
+]
 COMPUTER_TYPE_RE = re.compile(r"server|workstation|desktop|laptop|computer|general purpose|virtual machine")
 CLASS_KEYWORDS = [
     ("Server", ["server"]),
     ("Linux", ["linux", "ubuntu", "centos", "red hat", "rhel", "debian", "suse", "rocky", "alma"]),
 ]
+
+# Values a scanner writes when it could not tell; they count as an empty field.
+BLANK_VALUES = {"unknown", "generic", "none", "n/a", "unidentified"}
+# Factory names that many devices share, so they never identify one.
+GENERIC_NAMES = {"iphone", "ipad", "ipod", "watch", "android", "localhost", "unknown", "macbook-pro", "macbook-air",
+                 "macbook", "imac", "mac-mini", "apple-tv", "appletv", "homepod", "raspberrypi"}
+SHARED_NAME_MIN = 3  # a name on this many network adapters that no other source knows is not an identity
+PATTERN_ROWS = 12  # rows in "Where each active device is seen"; facts.json has every combination
+NETWORK_ROWS = 10  # networks shown in the report's network table; facts.json has every one
+PLACEHOLDER_MACS = {"0" * 12, "f" * 12, "123456789abc"}  # the last one is the virtual gateway of an Azure network
+VERDICTS = ("supported", "unsupported", "unknown")
 
 # Device statuses. The first four are the agent-assessment scope that every total and percentage uses.
 SCOPE_STATUSES = ("Compliant", "Missing agent", "Agent not reporting", "Not assessed")
@@ -108,12 +134,14 @@ def load_config(path):
         s["hostPaths"] = as_paths(s.get("host"))
         if s.get("host") and not s["hostPaths"]:
             errors.append(f"source '{name}': host must be a field path or a list of field paths")
-        for f in ("key", "deviceId", "deviceType", "weaknesses", "confirmedWeaknesses"):
+        for f in ("key", "deviceId", "weaknesses", "confirmedWeaknesses"):
             if f in s and not (isinstance(s[f], str) and s[f]):
                 errors.append(f"source '{name}': {f} must be a field path")
-        s["ipPaths"] = as_paths(s.get("ip"))
-        if s.get("ip") and not s["ipPaths"]:
-            errors.append(f"source '{name}': ip must be a field path or a list of field paths")
+        for f in ("os", "deviceType", "ip", "mac", "externalIp"):
+            s[f + "Paths"] = as_paths(s.get(f))
+            if s.get(f) and not s[f + "Paths"]:
+                errors.append(f"source '{name}': {f} must be a field path or a list of field paths")
+        errors += scanner_errors(name, s)
         try:
             s["staleDays"] = int(s.get("staleDays", cfg["staleDays"]))
         except (TypeError, ValueError):
@@ -133,6 +161,29 @@ def load_config(path):
     if errors:
         sys.exit("sources file is invalid:\n  " + "\n  ".join(errors))
     return cfg
+
+
+def scanner_errors(name, s):
+    """Problems in the optional link, verdict and networks objects of a network-scanner source."""
+    errors = []
+    link, verdict, nets = s.get("link"), s.get("verdict"), s.get("networks")
+    if link is not None and not (isinstance(link, dict) and all(
+            isinstance(link.get(k), str) and link[k] for k in ("field", "source", "sourceField"))):
+        errors.append(f"source '{name}': link needs the strings field, source and sourceField")
+    if link is not None and not s.get("matchIp"):
+        errors.append(f"source '{name}': link only works on a source with matchIp")
+    if verdict is not None and not (isinstance(verdict, dict) and isinstance(verdict.get("field"), str) and verdict["field"]
+                                    and all(k == "field" or (k in VERDICTS and isinstance(v, list)) for k, v in verdict.items())):
+        errors.append(f"source '{name}': verdict needs a field, and lists of values under {', '.join(VERDICTS)}")
+    if nets is not None:
+        ok = isinstance(nets, dict) and isinstance(nets.get("gateway"), str) and nets["gateway"]
+        inv = nets.get("inventory") if ok else None
+        if not ok:
+            errors.append(f"source '{name}': networks needs a gateway field path")
+        elif inv is not None and not (isinstance(inv, dict) and all(
+                isinstance(inv.get(k), str) and inv[k] for k in ("resource", "gateway"))):
+            errors.append(f"source '{name}': networks.inventory needs the strings resource and gateway")
+    return errors
 
 
 def get_path(rec, path):
@@ -258,6 +309,26 @@ def norm_id(v):
     return first_value(v).lower()
 
 
+def first_text(rec, paths):
+    """The first of several fields that holds a real value; "unknown" and the like count as empty."""
+    return next((t for t in (first_value(get_path(rec, p)) for p in paths) if t and t.lower() not in BLANK_VALUES), "")
+
+
+def norm_mac(v):
+    """Twelve lowercase hex digits, or "" for anything that does not identify one network adapter."""
+    m = re.sub(r"[^0-9a-f]", "", first_value(v).lower())
+    return m if len(m) == 12 and m not in PLACEHOLDER_MACS else ""
+
+
+def verdict_of(rec, cfg):
+    """What a scanner says about a device: "supported" (could run an agent), "unsupported", "unknown",
+    or "" when the source gives no verdict or an unlisted value."""
+    if not cfg:
+        return ""
+    value = first_value(get_path(rec, cfg["field"]))
+    return next((v for v in VERDICTS if value and value in cfg.get(v, [])), "")
+
+
 def norm_ip(v):
     """A usable device IP, or "": loopback, link-local and unspecified addresses never identify a device."""
     try:
@@ -331,33 +402,73 @@ def load_sources(cfg, dumps):
     """Reads each source's dumps: all records, the in-scope ones, and the snapshot hour. A dump whose
     snapshot is more than SNAPSHOT_MAX_AGE older than the newest dump of the same resource comes from
     a replaced or removed integration and is left out; so is a file that can't be read."""
-    data = {}
+    return {s["name"]: load_resource(dumps, s["resource"], s.get("filter")) for s in cfg["sources"]}
+
+
+def load_resource(dumps, resource, flt):
+    files, unreadable = [], []
+    for f in dump_files(dumps, resource):
+        try:
+            total, scoped, snaps, bad = scan_dump(f, resource, flt)
+        except READ_ERRORS as e:
+            unreadable.append((f, f"{type(e).__name__}: {e}"[:160]))
+            continue
+        times = [t for t in map(snapshot_time, snaps) if t]
+        files.append({"file": f, "records": total, "scoped": scoped, "bad": bad,
+                      "snapshot": min(times) if times else None})
+    newest = max((p["snapshot"] for p in files if p["snapshot"]), default=None)
+    kept = [p for p in files if not (newest and p["snapshot"] and newest - p["snapshot"] > SNAPSHOT_MAX_AGE)]
+    superseded = [p for p in files if p not in kept]
+    times = [p["snapshot"] for p in kept if p["snapshot"]]
+    return {
+        "found": bool(files or unreadable),
+        "files": [p["file"] for p in kept],
+        "records": sum(p["records"] for p in kept),
+        "scoped": [r for p in kept for r in p["scoped"]],
+        "badLines": sum(p["bad"] for p in kept),
+        "snapshot": min(times) if times else None,
+        "superseded": [(p["file"], p["snapshot"]) for p in superseded],
+        "unreadable": unreadable,
+    }
+
+
+def load_networks(cfg, dumps):
+    """The optional network list behind a scanner source (SentinelOne Ranger gateways). It only adds
+    scan details to the network table, so a missing or unusable one never affects the devices."""
+    out = {}
     for s in cfg["sources"]:
-        files, unreadable = [], []
-        for f in dump_files(dumps, s["resource"]):
-            try:
-                total, scoped, snaps, bad = scan_dump(f, s["resource"], s.get("filter"))
-            except READ_ERRORS as e:
-                unreadable.append((f, f"{type(e).__name__}: {e}"[:160]))
-                continue
-            times = [t for t in map(snapshot_time, snaps) if t]
-            files.append({"file": f, "records": total, "scoped": scoped, "bad": bad,
-                          "snapshot": min(times) if times else None})
-        newest = max((p["snapshot"] for p in files if p["snapshot"]), default=None)
-        kept = [p for p in files if not (newest and p["snapshot"] and newest - p["snapshot"] > SNAPSHOT_MAX_AGE)]
-        superseded = [p for p in files if p not in kept]
-        times = [p["snapshot"] for p in kept if p["snapshot"]]
-        data[s["name"]] = {
-            "found": bool(files or unreadable),
-            "files": [p["file"] for p in kept],
-            "records": sum(p["records"] for p in kept),
-            "scoped": [r for p in kept for r in p["scoped"]],
-            "badLines": sum(p["bad"] for p in kept),
-            "snapshot": min(times) if times else None,
-            "superseded": [(p["file"], p["snapshot"]) for p in superseded],
-            "unreadable": unreadable,
-        }
-    return data
+        inv = (s.get("networks") or {}).get("inventory")
+        if not inv:
+            continue
+        d = load_resource(dumps, inv["resource"], inv.get("filter"))
+        rows = {}
+        for r in d["scoped"]:
+            key = network_key(r, inv)
+            if key:
+                rows[key] = {
+                    "name": first_text(r, as_paths(inv.get("name"))),
+                    "agents": to_int(get_path(r, inv["agents"])) if inv.get("agents") else None,
+                    "scanners": to_int(get_path(r, inv["scanners"])) if inv.get("scanners") else None,
+                    "scanAllowed": get_path(r, inv["scanAllowed"]) is not False if inv.get("scanAllowed") else True,
+                }
+        reason = ("" if rows else "no dump downloaded" if not d["found"] else "no dump could be read" if not d["files"]
+                  else "no usable records")
+        out[s["name"]] = {"resource": inv["resource"], "rows": rows, "reason": reason}
+    return out
+
+
+def network_key(rec, spec):
+    """(gateway IP, public IP) of a record, or None. The public IP keeps apart the many sites that use
+    the same private range."""
+    gateway = norm_ip(get_path(rec, spec["gateway"]))
+    return (gateway, norm_ip(get_path(rec, spec["externalIp"])) if spec.get("externalIp") else "") if gateway else None
+
+
+def to_int(v):
+    try:
+        return int(float(first_value(v)))
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def fmt_age(delta):
@@ -392,6 +503,11 @@ def source_health(cfg, data, now):
             problems.append(f"no record seen in the last {s['staleDays']} days")
         elif not hosts:
             problems.append(f"'{s.get('key') or ', '.join(s['hostPaths'])}' is empty on every record")
+        else:
+            try:
+                build_units(s, d["scoped"], {}, now)
+            except Exception as e:  # unexpected vendor data: report the source, keep the run
+                problems.append(f"records could not be processed ({type(e).__name__}: {e})"[:200])
         if d["files"]:
             for f, err in d["unreadable"]:
                 warnings.append(f"left out {dump_name(f)}, which could not be read ({err})")
@@ -412,6 +528,12 @@ def source_health(cfg, data, now):
             "problems": problems, "warnings": warnings,
         })
     return rows
+
+
+def print_networks(networks):
+    for name, n in networks.items():
+        print(f"network list for {name} ({n['resource']}): "
+              + (f"{len(n['rows'])} networks" if n["rows"] else f"not available ({n['reason']}); the report leaves out scan details"))
 
 
 def print_health(rows, out=sys.stdout):
@@ -438,6 +560,7 @@ def print_health(rows, out=sys.stdout):
 def cmd_check(args):
     cfg = load_config(args.sources)
     print_health(source_health(cfg, load_sources(cfg, args.dumps), datetime.now(timezone.utc)))
+    print_networks(load_networks(cfg, args.dumps))
 
 
 def flatten(rec, prefix="", depth=0, out=None):
@@ -492,10 +615,14 @@ def cmd_fields(args):
 
 def device_class(os_name, device_type=""):
     o, t = (os_name or "").lower(), (device_type or "").lower()
-    if NETWORK_RE.search(o) or NETWORK_RE.search(t) or (t and not COMPUTER_TYPE_RE.search(t)):
+    if NETWORK_RE.search(o) or NETWORK_RE.search(t):
         return NETWORK_CLASS
+    if OTHER_RE.search(o) or OTHER_RE.search(t) or (t and not COMPUTER_TYPE_RE.search(t)):
+        return OTHER_CLASS
     for cls, words in CLASS_KEYWORDS:
-        if any(w in o for w in words):
+        # "Windows 11, Windows Server 2025" lists candidates: a server only if every one of them is.
+        hit = all if cls == "Server" else any
+        if hit(any(w in part for w in words) for part in o.split(", ")):
             return cls
     return DEFAULT_CLASS if o.strip() else UNKNOWN_CLASS
 
@@ -507,7 +634,7 @@ def classify(cfg, codes, cls):
         return "Inactive", None
     required = [s["name"] for s in sources if s["required"]]
     if all(codes[n] == 0 for n in required):
-        if cls == NETWORK_CLASS:
+        if cls in NO_AGENT_CLASSES:
             return "No agent expected", None
         if cls == UNKNOWN_CLASS:
             return "Unidentified", ("unidentified", ())
@@ -522,11 +649,13 @@ def classify(cfg, codes, cls):
     return "Compliant", None
 
 
-def build_units(s, records, name_by_id, now):
+def build_units(s, records, name_by_id, now, id_fields=()):
     """Collapses one source's records into units, one per device as the source sees it: the `key`
     field when the source has one (e.g. the IP across several pentests), else the device-ID-mapped or
     normalized hostname. A unit keeps every candidate name, the IPs, the latest last-seen time, and
-    the OS, device type and weakness counts of its most recent record."""
+    the OS, device type, verdict, network and weakness counts of its most recent record. id_fields are
+    this source's own record IDs that a scanner source links to."""
+    link = s.get("link")
     cutoff = now - timedelta(days=s["staleDays"])
     units = {}
     for r in records:
@@ -542,8 +671,9 @@ def build_units(s, records, name_by_id, now):
         if not k:
             continue
         u = units.setdefault(k, {"key": k, "named": False, "names": [[] for _ in s["hostPaths"]], "ids": set(),
-                                 "ips": set(), "seen": None, "code": 0, "os": "", "deviceType": "",
-                                 "metrics": {}, "latest": None})
+                                 "ips": set(), "macs": set(), "externalIps": set(), "links": set(), "recordIds": set(),
+                                 "seen": None, "code": 0, "os": "", "deviceType": "", "verdict": "",
+                                 "network": None, "subnet": "", "twinOf": None, "metrics": {}, "latest": None})
         u["named"] = u["named"] or bool(name_by_id.get(did) or name)
         for i, n in enumerate(names):
             if n:
@@ -551,13 +681,21 @@ def build_units(s, records, name_by_id, now):
         if did:
             u["ids"].add(did)
         u["ips"] |= ips
+        u["macs"] |= {norm_mac(v) for p in s["macPaths"] for v in get_values(r, p)} - {""}
+        u["externalIps"] |= {norm_ip(v) for p in s["externalIpPaths"] for v in get_values(r, p)} - {""}
+        u["links"] |= {norm_id(get_path(r, link["field"]))} - {""} if link else set()
+        u["recordIds"] |= {(f, norm_id(get_path(r, f))) for f in id_fields}
         seen = to_dt(get_path(r, s["lastSeen"]))
         u["code"] = max(u["code"], 2 if seen and seen > cutoff else 1)
         if seen and (u["seen"] is None or seen > u["seen"]):
             u["seen"] = seen
         at = seen or EPOCH
-        os_value = first_value(get_path(r, s["os"]))
-        dtype = first_value(get_path(r, s["deviceType"])) if s.get("deviceType") else ""
+        os_value, dtype = first_text(r, s["osPaths"]), first_text(r, s["deviceTypePaths"])
+        if u["latest"] is None or at >= u["latest"]:
+            u["verdict"] = verdict_of(r, s.get("verdict"))
+            if s.get("networks"):
+                u["network"] = network_key(r, s["networks"])
+                u["subnet"] = first_value(get_path(r, s["networks"]["subnet"])) if s["networks"].get("subnet") else ""
         if (os_value or dtype) and (u["latest"] is None or at >= u["latest"] or not (u["os"] or u["deviceType"])):
             u["os"], u["deviceType"] = os_value or u["os"], dtype or u["deviceType"]
         metrics = {}
@@ -584,12 +722,55 @@ def consistent_name(u):
     return ""
 
 
+def class_from_names(host, aliases):
+    """The class that a scanned device's name gives away, or "". The host name decides when there is one;
+    for a device listed by its address, more than half of the names it was seen under must agree."""
+    names = aliases if is_ip(host.split(" ")[0]) else [host]
+    for cls, pattern in NAME_CLASSES:
+        if sum(1 for n in names if pattern.search(n)) * 2 > len(names):
+            return cls
+    return ""
+
+
+def unit_kind(u):
+    """"computer", "device" (can't run an agent) or "" when a scan record does not say."""
+    if u["verdict"] == "unsupported" or device_class(u["os"], u["deviceType"]) in NO_AGENT_CLASSES:
+        return "device"
+    return "computer" if u["verdict"] == "supported" or "windows" in u["os"].lower() else ""
+
+
+def absorb_unidentified(units):
+    """A scanner can list a device it identified by MAC address a second time without one, under the
+    same IP on the same network, and then often misjudges it (a storage system's extra address as an
+    unprotected Linux server). Such a record is the identified device: it keeps its names and IPs but
+    not its own verdict. Returns the records absorbed."""
+    owners = defaultdict(list)
+    for u in units.values():
+        if u["macs"]:
+            for spot in {(ip, ext) for ip in u["ips"] for ext in u["externalIps"]}:
+                owners[spot].append(u)
+    twins = []
+    for u in units.values():
+        if u["macs"] or u["links"]:
+            continue
+        found = {id(o): o for ip in u["ips"] for ext in u["externalIps"] for o in owners.get((ip, ext), ())}
+        if len(found) == 1:
+            owner = next(iter(found.values()))
+            if not (owner["os"] or owner["deviceType"]):
+                owner["os"] = u["os"]
+            u.update(twinOf=owner, verdict="", os="", deviceType="")
+            twins.append(u)
+    return twins
+
+
 def build_devices(cfg, data, now):
     """One record per device. Records carrying a device ID the idAuthority source knows are filed
     under the authority's hostname (renamed machines line up); everything else matches on the
-    normalized hostname. Units of a matchIp source (e.g. hosts found by a network scan) are filed
-    under: the authority hostname for a known device ID; else their name if another source knows it;
-    else the one host that another source lists at the same IP; else their own name; else the IP.
+    normalized hostname. Units of a matchIp source (hosts found by a network scan) are filed under the
+    first that applies: the authority hostname for a known device ID; the host whose agent record they
+    link to; their name if an earlier source knows it; the one host with the same MAC address; the one
+    host an inventory, else an earlier scanner, lists at the same IP; their own name; the IP. An IP
+    match is dropped when the MAC or public IP says the address now belongs to another device.
     A source is active for a device if any of its records was seen within the source's staleDays,
     stale if it only holds older records, missing if it holds none."""
     sources = cfg["sources"]
@@ -602,14 +783,29 @@ def build_devices(cfg, data, now):
             if host and did:
                 name_by_id.setdefault(did, host)
 
-    units = {s["name"]: build_units(s, data[s["name"]]["scoped"], name_by_id, now) for s in sources}
-    known, ip_index, match_stats = set(), defaultdict(set), {s["name"]: Counter() for s in sources}
+    links = [s["link"] for s in sources if s.get("link")]
+    units = {s["name"]: build_units(s, data[s["name"]]["scoped"], name_by_id, now,
+                                    {k["sourceField"] for k in links if k["source"] == s["name"]}) for s in sources}
+    match_stats = {s["name"]: Counter() for s in sources}
+    known = set()                      # every host filed so far
+    macs_of, externals_of, kind_of = defaultdict(set), defaultdict(set), {}
+    agent_ips, agent_macs = defaultdict(set), defaultdict(set)  # address -> hosts, from the inventories
+    scan_ips = defaultdict(set)        # address -> hosts, from scanner sources already filed
+    record_host = {}                   # (source, field, record ID) -> host, for scanner links
+    gateways = set()                   # gateway addresses of the scanned networks
+    address_owner = {}                 # address used as a host name by a scanner source -> source
 
     def mapped_name(u):
         return next((name_by_id[i] for i in sorted(u["ids"]) if i in name_by_id), "")
 
     def address(u):
         return sorted(u["ips"])[0] if u["ips"] else u["key"]
+
+    def learn(u):
+        """What a filed unit tells about its host: used to accept or reject later address matches."""
+        known.add(u["host"])
+        macs_of[u["host"]] |= u["macs"]
+        externals_of[u["host"]] |= u["externalIps"]
 
     for s in [s for s in sources if not s["matchIp"]]:
         for u in units[s["name"]].values():
@@ -620,33 +816,93 @@ def build_devices(cfg, data, now):
             else:
                 u["host"], how = u["key"], "device ID" if mapped_name(u) else "name"
             match_stats[s["name"]][how] += 1
-            known.add(u["host"])
+            learn(u)
+            kind_of[u["host"]] = "computer"
             for ip in u["ips"]:
-                ip_index[ip].add(u["host"])
+                agent_ips[ip].add(u["host"])
+            for mac in u["macs"]:
+                agent_macs[mac].add(u["host"])
+            for field, rid in u["recordIds"]:
+                record_host[(s["name"], field, rid)] = u["host"]
+
     for s in [s for s in sources if s["matchIp"]]:
-        for u in units[s["name"]].values():
+        name, link = s["name"], s.get("link")
+        todo, twins = [], absorb_unidentified(units[name]) if s["macPaths"] else []
+        gateways |= {u["network"][0] for u in units[name].values() if u["network"]}
+        for u in units[name].values():
+            if u["twinOf"]:
+                continue
             mapped = mapped_name(u)
-            name = consistent_name(u) if s.get("key") else (u["key"] if u["named"] else "")
-            by_ip = {h for ip in u["ips"] for h in ip_index.get(ip, ())}
-            if mapped:
-                u["host"], how = mapped, "device ID"
-            elif name and name in known:
-                u["host"], how = name, "name"
-            elif len(by_ip) == 1:
-                u["host"], how = next(iter(by_ip)), "IP address"
-            elif name:
-                u["host"], how = name, "own name only"
+            linked = next((record_host[k] for k in ((link["source"], link["sourceField"], i) for i in sorted(u["links"]))
+                           if k in record_host), "") if link else ""
+            if mapped or linked:
+                u["host"], how = (mapped, "device ID") if mapped else (linked, "agent ID")
+                match_stats[name][how] += 1
+                learn(u)
+            else:
+                todo.append(u)
+
+        # A name that many network adapters share ("iphone") is not one device.
+        adapters = Counter()
+        for u in todo:
+            if u["macs"]:
+                adapters[consistent_name(u)] += 1
+
+        def usable_name(u):
+            n = consistent_name(u) if s.get("key") else (u["key"] if u["named"] else "")
+            return "" if n in GENERIC_NAMES or (n not in known and adapters[n] >= SHARED_NAME_MIN) else n
+
+        def agrees(u, host):
+            """False when the MAC or public IP shows that the address now belongs to another device."""
+            if u["macs"] and macs_of[host]:
+                return bool(u["macs"] & macs_of[host])
+            return not (u["externalIps"] and externals_of[host]) or bool(u["externalIps"] & externals_of[host])
+
+        def by_address(u, index, check_kind):
+            """The one host an index lists at the unit's addresses, unless something contradicts it."""
+            hosts = {h for ip in u["ips"] for h in index.get(ip, ())}
+            host = next(iter(hosts)) if len(hosts) == 1 else ""
+            if host and check_kind and {unit_kind(u), kind_of.get(host, "")} == {"computer", "device"}:
+                return ""
+            return host if host and agrees(u, host) else ""
+
+        for u in todo:
+            own = usable_name(u)
+            by_mac = {h for m in u["macs"] for h in agent_macs.get(m, ())}
+            if own and own in known:
+                u["host"], how = own, "name"
+            elif len(by_mac) == 1:
+                u["host"], how = next(iter(by_mac)), "MAC address"
+            elif match := by_address(u, agent_ips, bool(s.get("verdict"))):
+                u["host"], how = match, "IP address"
+            elif match := by_address(u, scan_ips, not u["ips"] & gateways):  # a gateway address does not move
+                u["host"], how = match, "IP address"
+            elif own:
+                u["host"], how = own, "own name only"
             else:
                 u["host"], how = address(u), "address only"
-            match_stats[s["name"]][how] += 1
-            known.add(u["host"])
+                if u["host"] in address_owner:  # the same private IP on another network, or another device
+                    tail = min(u["macs"])[-6:] if u["macs"] else ""
+                    u["host"] += f" ({':'.join(tail[i:i + 2] for i in (0, 2, 4)) if tail else s['label']})"
+                address_owner[u["host"]] = name
+            match_stats[name][how] += 1
+        for u in twins:
+            u["host"] = u["twinOf"]["host"]
+            match_stats[name]["same address"] += 1
+        for u in todo + twins:
+            learn(u)
+        for u in units[name].values():
+            kind_of.setdefault(u["host"], unit_kind(u))
+            for ip in u["ips"]:
+                scan_ips[ip].add(u["host"])
 
     by_host = {}
     for s in sources:
         n = s["name"]
         for u in units[n].values():
             d = by_host.setdefault(u["host"], {"host": u["host"], "codes": {}, "seen": {}, "os": {}, "deviceType": {},
-                                               "ips": set(), "names": set(), "metrics": {}})
+                                               "ips": set(), "macs": set(), "names": set(), "metrics": {},
+                                               "verdicts": set(), "network": None, "networkSeen": EPOCH})
             d["codes"][n] = max(d["codes"].get(n, 0), u["code"])
             if u["seen"] and (n not in d["seen"] or u["seen"] > d["seen"][n]):
                 d["seen"][n] = u["seen"]
@@ -655,21 +911,42 @@ def build_devices(cfg, data, now):
             if u["deviceType"] and n not in d["deviceType"]:
                 d["deviceType"][n] = u["deviceType"]
             d["ips"] |= u["ips"]
+            d["macs"] |= u["macs"]
+            if u["verdict"]:
+                d["verdicts"].add(u["verdict"])
+            if u["network"] and (d["network"] is None or (u["seen"] or EPOCH) > d["networkSeen"]):
+                d["network"], d["networkSeen"] = {"source": n, "key": u["network"], "subnet": u["subnet"]}, u["seen"] or EPOCH
             d["names"] |= {x for vals in u["names"] for x in vals}
             for m, v in u["metrics"].items():
                 d["metrics"][m] = max(d["metrics"].get(m, 0), v)
 
+    by_source = {s["name"]: s for s in sources}
     devices = []
     for d in by_host.values():
         codes = {s["name"]: d["codes"].get(s["name"], 0) for s in sources}
-        first = next((s["name"] for s in sources if s["name"] in d["os"] or s["name"] in d["deviceType"]), None)
+        # A scanner's verdict decides only for devices that no inventory has.
+        in_inventory = any(codes[s["name"]] for s in sources if not s["discovery"])
+        verdict = "" if in_inventory else next((v for v in VERDICTS if v in d["verdicts"]), "")
+        described = [s["name"] for s in sources if s["name"] in d["os"] or s["name"] in d["deviceType"]]
+        others = [n for n in described if not by_source[n].get("verdict")] if verdict == "unknown" else described
+        first = next(iter(others or described), None)
         os_name = d["os"].get(first, "") if first else ""
         dtype = d["deviceType"].get(first, "") if first else ""
         cls = device_class(os_name, dtype)
+        if verdict == "unknown" and not others:
+            cls = UNKNOWN_CLASS  # the scanner's OS guess is shown, but it could not tell what the device is
+        elif verdict == "unsupported" and cls not in NO_AGENT_CLASSES:
+            cls = OTHER_CLASS
+        elif verdict == "supported" and cls in NO_AGENT_CLASSES + (UNKNOWN_CLASS,):
+            cls = "Server" if "server" in dtype.lower() else DEFAULT_CLASS
+        if not in_inventory:
+            cls = class_from_names(d["host"], sorted(d["names"] - {d["host"]})) or cls
+            if cls == UNKNOWN_CLASS and d["ips"] & gateways:
+                cls = NETWORK_CLASS  # it answers at the address of a network's gateway
         status, issue = classify(cfg, codes, cls)
         devices.append({"host": d["host"], "os": os_name, "deviceType": dtype, "deviceClass": cls,
                         "codes": codes, "seen": d["seen"], "status": status, "issue": issue,
-                        "ips": sorted(d["ips"]), "aliases": sorted(d["names"] - {d["host"]}),
+                        "ips": sorted(d["ips"]), "macs": sorted(d["macs"]), "network": d["network"], "aliases": sorted(d["names"] - {d["host"]}),
                         "metrics": d["metrics"]})
     return devices, {n: dict(c) for n, c in match_stats.items() if c}
 
@@ -708,7 +985,70 @@ def active_in(cfg, d):
     return [s["name"] for s in cfg["sources"] if d["codes"][s["name"]] == 2]
 
 
-def compute_facts(cfg, all_sources, devices, health, match_stats, account, generated):
+def network_facts(cfg, devices, networks):
+    """Per scanner source with a network list: the devices on each network, by status. A device counts
+    once, on the network where it was seen last."""
+    out = []
+    required = [s["name"] for s in cfg["sources"] if s["required"]]
+    for s in cfg["sources"]:
+        if not s.get("networks"):
+            continue
+        inv = networks.get(s["name"], {"rows": {}, "reason": "not configured"})
+        nets, unplaced = {}, 0
+        for d in devices:
+            if d["codes"][s["name"]] != 2 or d["status"] == "Inactive":
+                continue
+            if not d["network"] or d["network"]["source"] != s["name"]:
+                unplaced += 1
+                continue
+            gateway, external = d["network"]["key"]
+            x = nets.setdefault((gateway, external), {"byStatus": Counter(), "subnets": Counter(), "managed": 0})
+            if d["network"]["subnet"]:
+                x["subnets"][d["network"]["subnet"]] += 1
+            x["byStatus"][d["status"]] += 1
+            x["managed"] += any(d["codes"][n] == 2 for n in required)
+        rows = []
+        for (gateway, external), x in nets.items():
+            g = inv["rows"].get((gateway, external))
+            rows.append({
+                "gateway": gateway, "externalIp": external, "name": g["name"] if g else "",
+                "subnets": [k for k, _ in x["subnets"].most_common()],
+                "devices": sum(x["byStatus"].values()), "managed": x["managed"], "byStatus": dict(x["byStatus"]),
+                "listed": g is not None, "agents": g["agents"] if g else None, "scanners": g["scanners"] if g else None,
+                "scanning": bool(g["scanAllowed"] and g["scanners"] != 0) if g else None,
+            })
+        rows.sort(key=lambda r: (-r["byStatus"].get("Missing agent", 0), -r["devices"], r["gateway"], r["externalIp"]))
+        out.append({
+            "source": s["name"], "label": s["label"], "networks": len(rows), "devicesWithoutNetwork": unplaced,
+            "withMissing": sum(1 for r in rows if r["byStatus"].get("Missing agent")),
+            "missingOnLightlyManaged": sum(r["byStatus"].get("Missing agent", 0) for r in rows if r["managed"] <= 1),
+            "scanDetails": bool(inv["rows"]), "scanDetailsMissing": inv["reason"],
+            "listedNetworks": len(inv["rows"]),
+            "notScanned": sorted(f"{k[0]} ({k[1]})" if k[1] else k[0] for k, g in inv["rows"].items()
+                                 if not g["scanAllowed"] or g["scanners"] == 0),
+            "rows": rows,
+        })
+    return out
+
+
+def shared_addresses(cfg, devices):
+    """Gap devices known only by an address that a device with a working agent also uses, with those
+    devices. The records did not prove they are one machine, so they stay separate; often they are."""
+    required = [s["name"] for s in cfg["sources"] if s["required"]]
+    owners = defaultdict(list)
+    for d in devices:
+        if any(d["codes"][n] == 2 for n in required):
+            for ip in d["ips"]:
+                owners[ip].append(d["host"])
+    out = []
+    for d in devices:
+        ip = d["host"].split(" ")[0]
+        if d["status"] == "Missing agent" and is_ip(ip) and all(d["codes"][n] == 0 for n in required) and owners.get(ip):
+            out.append({"host": d["host"], "sharedWith": sorted(owners[ip])})
+    return sorted(out, key=lambda x: x["host"])
+
+
+def compute_facts(cfg, all_sources, devices, health, match_stats, account, generated, networks):
     """cfg holds the sources used in this run; all_sources is every configured source, so the facts
     also say which were left out and why."""
     sources = cfg["sources"]
@@ -718,13 +1058,17 @@ def compute_facts(cfg, all_sources, devices, health, match_stats, account, gener
     inventories = [s["name"] for s in sources if not s["discovery"]]
     totals = Counter()
     coverage = {n: Counter() for n in names}
-    issues = defaultdict(lambda: {"devices": 0, "byClass": Counter(), "notInReference": Counter(), "withWeaknesses": 0})
+    issues = defaultdict(lambda: {"devices": 0, "byClass": Counter(), "notInReference": Counter(), "withWeaknesses": 0,
+                                  "notSeenRecently": 0})
+    recent = generated - timedelta(days=cfg["staleDays"])
     patterns = Counter()
     inactive = Counter()
     by_class = defaultdict(Counter)
     disc = {s["name"]: {"devices": 0, "byStatus": Counter(), "notInInventories": 0, "notInInventoriesByStatus": Counter(),
-                        "withWeaknesses": 0, "attentionWithWeaknesses": 0, "attentionWithConfirmed": 0, "latest": None}
+                        "withWeaknesses": 0, "attentionWithWeaknesses": 0, "attentionWithConfirmed": 0, "latest": None,
+                        "noAgent": 0, "noAgentNotInInventories": 0, "noAgentExpectedByClass": Counter()}
             for s in discovery}
+    required_names = [s["name"] for s in sources if s["required"]]
     listed = []
     for d in devices:
         totals[d["status"]] += 1
@@ -738,12 +1082,18 @@ def compute_facts(cfg, all_sources, devices, health, match_stats, account, gener
                 x = disc[n]
                 x["devices"] += 1
                 x["byStatus"][d["status"]] += 1
+                none_found = d["status"] == "Missing agent" and all(d["codes"][r] == 0 for r in required_names)
+                x["noAgent"] += none_found
+                if d["status"] == "No agent expected":
+                    x["noAgentExpectedByClass"][d["deviceClass"]] += 1
                 if inventories and all(d["codes"][i] == 0 for i in inventories):
                     x["notInInventories"] += 1
                     x["notInInventoriesByStatus"][d["status"]] += 1
-                x["withWeaknesses"] += weak > 0
-                x["attentionWithWeaknesses"] += bool(d["issue"]) and weak > 0
-                x["attentionWithConfirmed"] += bool(d["issue"]) and confirmed > 0
+                    x["noAgentNotInInventories"] += none_found
+                if s.get("weaknesses"):  # only the source that counts weaknesses may claim them
+                    x["withWeaknesses"] += weak > 0
+                    x["attentionWithWeaknesses"] += bool(d["issue"]) and weak > 0
+                    x["attentionWithConfirmed"] += bool(d["issue"]) and confirmed > 0
         if d["status"] in SCOPE_STATUSES:
             by_class[d["deviceClass"]][d["status"]] += 1
             patterns[tuple(active_in(cfg, d))] += 1
@@ -754,6 +1104,8 @@ def compute_facts(cfg, all_sources, devices, health, match_stats, account, gener
             i["devices"] += 1
             i["byClass"][d["deviceClass"]] += 1
             i["withWeaknesses"] += weak > 0
+            # Only a source with a longer window than the report's still counts this device as active.
+            i["notSeenRecently"] += bool(d["seen"]) and max(d["seen"].values()) <= recent
             for n in references:
                 if d["codes"][n] == 0:
                     i["notInReference"][n] += 1
@@ -781,6 +1133,7 @@ def compute_facts(cfg, all_sources, devices, health, match_stats, account, gener
         "dataAsOf": min(snaps) if snaps else None,
         "staleDays": cfg["staleDays"],
         "assessed": assessed,
+        "onlyAgentInventory": assessed and len(sources) == 1,
         "sources": [{"name": s["name"], "label": s["label"], "required": s["required"], "discovery": s["discovery"],
                      "staleDays": s["staleDays"], "snapshot": by_name[s["name"]]["snapshot"]} for s in sources],
         "unavailableSources": [{"name": s["name"], "label": s["label"], "required": s["required"],
@@ -808,6 +1161,7 @@ def compute_facts(cfg, all_sources, devices, health, match_stats, account, gener
             "devices": issues[k]["devices"], "byClass": dict(issues[k]["byClass"]),
             "listedNotInReference": dict(issues[k]["notInReference"]),
             "withWeaknesses": issues[k]["withWeaknesses"],
+            "notSeenRecently": issues[k]["notSeenRecently"],
         } for k in ordered],
         "presencePatterns": [{"activeIn": list(k), "devices": v} for k, v in patterns.most_common()],
         "inactiveByPresence": [{"presentIn": list(k), "devices": v} for k, v in inactive.most_common()],
@@ -817,16 +1171,29 @@ def compute_facts(cfg, all_sources, devices, health, match_stats, account, gener
             "byStatus": dict(disc[s["name"]]["byStatus"]),
             "notInInventories": disc[s["name"]]["notInInventories"],
             "notInInventoriesByStatus": dict(disc[s["name"]]["notInInventoriesByStatus"]),
+            "noAgent": disc[s["name"]]["noAgent"],
+            "noAgentNotInInventories": disc[s["name"]]["noAgentNotInInventories"],
+            "noAgentExpectedByClass": dict(disc[s["name"]]["noAgentExpectedByClass"]),
             "withWeaknesses": disc[s["name"]]["withWeaknesses"],
             "attentionWithWeaknesses": disc[s["name"]]["attentionWithWeaknesses"],
             "attentionWithConfirmed": disc[s["name"]]["attentionWithConfirmed"],
             "latestSeen": disc[s["name"]]["latest"],
             "matchedBy": match_stats.get(s["name"], {}),
         } for s in discovery],
+        "networks": network_facts(cfg, devices, networks),
+        "sharedAddresses": shared_addresses(cfg, devices),
         "matching": match_stats,
         "deviceList": {"total": len(listed)},
         "_devices": listed,
     }
+
+
+def network_label(network):
+    """"10.1.2.0/24 via 203.0.113.7": the subnet (or gateway) and the public IP."""
+    if not network:
+        return ""
+    gateway, external = network["key"]
+    return (network["subnet"] or gateway) + (f" via {external}" if external else "")
 
 
 def write_devices_csv(cfg, devices, path):
@@ -836,14 +1203,17 @@ def write_devices_csv(cfg, devices, path):
         w = csv.writer(fh)
         w.writerow(["host", "os", "deviceClass", "status", "detail", "activeIn"]
                    + [c for n in names for c in (n, f"{n}_lastSeen")]
-                   + ["ips", "otherNames", "weaknesses", "confirmedWeaknesses"])
+                   + ["ips", "otherNames", "weaknesses", "confirmedWeaknesses", "deviceType", "macs", "network", "lastSeen"])
         for d in sorted(devices, key=lambda d: (STATUS_ORDER.get(d["status"], 9), d["host"])):
             w.writerow([d["host"], d["os"], d["deviceClass"], d["status"],
                         issue_label(cfg, d["issue"]) if d["issue"] else "", "+".join(active_in(cfg, d))]
                        + [c for n in names for c in (STATES[d["codes"][n]],
                                                       d["seen"][n].strftime("%Y-%m-%d %H:%M") if n in d["seen"] else "")]
                        + [" ".join(d["ips"]), " ".join(d["aliases"]),
-                          d["metrics"].get("weaknesses", ""), d["metrics"].get("confirmedWeaknesses", "")])
+                          d["metrics"].get("weaknesses", ""), d["metrics"].get("confirmedWeaknesses", ""),
+                          d["deviceType"], " ".join(":".join(m[i:i + 2] for i in range(0, 12, 2)) for m in d["macs"]),
+                          network_label(d["network"]),
+                          max(d["seen"].values()).strftime("%Y-%m-%d %H:%M") if d["seen"] else ""])
 
 
 # ---- HTML ------------------------------------------------------------------
@@ -869,9 +1239,11 @@ def pretty_os(os_name):
     return o
 
 
-def short_date(iso):
+def short_date(iso, year=None):
+    """"05 Nov", with the year when it is not the given one."""
     try:
-        return datetime.strptime(iso[:10], "%Y-%m-%d").strftime("%d %b")
+        day = datetime.strptime(iso[:10], "%Y-%m-%d")
+        return day.strftime("%d %b" if year in (None, day.year) else "%d %b %Y")
     except (TypeError, ValueError):
         return iso or ""
 
@@ -921,6 +1293,20 @@ def missing_label(s):
     return "Missing" if s["required"] else s.get("missingLabel", "Not listed")
 
 
+def no_agent_phrase(by_class, n):
+    """What the devices that can't run an agent are, in words that fit the classes found."""
+    if not by_class.get(OTHER_CLASS):
+        return "a network device such as a firewall or power unit" if n == 1 else "network devices such as firewalls or power units"
+    if not by_class.get(NETWORK_CLASS):
+        return "a phone, printer or similar device" if n == 1 else "phones, printers and similar devices"
+    return "phones, printers, network gear, server management cards and other devices that cannot run an agent"
+
+
+def only_agent_text(sources):
+    return (f"{esc(sources[0]['label'])} was the only device inventory available. It lists only devices that already have the agent, "
+            f"so devices without it cannot be seen, and the coverage figure does not show that every device is protected.")
+
+
 def discovery_sentence(cfg, f):
     """One sentence per discovery source: what the network scan found and how much of it is covered."""
     out = []
@@ -930,28 +1316,41 @@ def discovery_sentence(cfg, f):
         parts = []
         if f["assessed"]:
             parts.append(f"{b.get('Compliant', 0)} run {esc(join_and(req))}")
-            miss = b.get("Missing agent", 0)
-            if miss:
-                only = x["notInInventoriesByStatus"].get("Missing agent", 0)
-                parts.append(f"{miss} could run an agent but have none"
-                             + (f" ({only} of them appear in no other inventory)" if only else ""))
+            none = x["noAgent"]
+            some = b.get("Missing agent", 0) - none
+            if some:
+                parts.append(f"{plural(some, 'has', 'have')} only some of the required agents")
+            if none:
+                only = x["noAgentNotInInventories"]
+                parts.append(f"{none} could run an agent but {'has' if none == 1 else 'have'} none"
+                             + (f" ({only} of them {'appears' if only == 1 else 'appear'} in no other inventory)" if only else ""))
             if b.get("Agent not reporting"):
-                parts.append(f"{b['Agent not reporting']} have an agent that stopped reporting")
+                parts.append(f"{plural(b['Agent not reporting'], 'has', 'have')} an agent that stopped reporting")
         if b.get("No agent expected"):
-            parts.append(f"{plural(b['No agent expected'], 'is a network device', 'are network devices')} such as firewalls "
-                         f"or power units")
+            parts.append(f"{plural(b['No agent expected'], 'is', 'are')} {no_agent_phrase(x['noAgentExpectedByClass'], b['No agent expected'])}")
         if b.get("Unidentified"):
             parts.append(f"{b['Unidentified']} could not be identified")
         if parts:
-            out.append(f"{esc(x['label'])} found <strong>{x['devices']} hosts</strong> on the network: {join_and(parts)}.")
+            out.append(f"{esc(x['label'])} found <strong>{x['devices']:,} hosts</strong> on the network: {join_and(parts)}.")
     return " ".join(out)
+
+
+def not_seen_text(f):
+    """Gap devices that count as active only because one source looks back further than the report does."""
+    n = sum(i["notSeenRecently"] for i in f["issues"] if i["kind"] != "unidentified")
+    if not n:
+        return ""
+    labels = [s["label"] for s in f["sources"] if s["staleDays"] > f["staleDays"]]
+    return (f"{n:,} of the devices missing an agent {'was' if n == 1 else 'were'} last seen more than {f['staleDays']} days ago"
+            + (f", by {join_and(labels)}" if len(labels) == 1 else "") + ", and may no longer be in use.")
 
 
 def default_narrative(cfg, f):
     t = f["totals"]
     label = {s["name"]: s["label"] for s in cfg["sources"]}
     required = [s for s in cfg["sources"] if s["required"]]
-    discovery_refs = {s["name"] for s in cfg["sources"] if s["discovery"]}
+    discovery_refs = [s["name"] for s in cfg["sources"] if s["discovery"]]
+    weak_label = join_and(s["label"] for s in cfg["sources"] if s.get("weaknesses"))
     days = f["staleDays"]
     missing_required = [u["label"] for u in f["unavailableSources"] if u["required"]]
     steps = []
@@ -985,24 +1384,26 @@ def default_narrative(cfg, f):
         servers = sum(i["byClass"].get("Server", 0) for i in f["issues"])
         if servers:
             p2 += f" {servers} of the {f['deviceList']['total']} devices needing attention are servers."
-        sentence = discovery_sentence(cfg, f)
+        if not_seen_text(f):
+            p2 += " " + esc(not_seen_text(f))
+        sentence = only_agent_text(cfg["sources"]) if f["onlyAgentInventory"] else discovery_sentence(cfg, f)
         if sentence:
             p2 += " " + sentence
 
-    disc_label = join_and(label[n] for n in discovery_refs)
+    disc_label = " or ".join(label[n] for n in discovery_refs)
     for i in sorted(f["issues"], key=lambda i: -i["devices"]):
         names = [label[n] for n in i["sources"]]
         note = class_note(i["byClass"])
         note = f" ({note})" if note else ""
         refs = "".join(f"; {n} of them are not in {esc(label[r])}" for r, n in i["listedNotInReference"].items()
                        if n and r not in discovery_refs)
-        if i["withWeaknesses"] and discovery_refs:
-            refs += f"; {i['withWeaknesses']} of them have weaknesses found by {esc(disc_label)}"
+        if i["withWeaknesses"] and weak_label:
+            refs += f"; {i['withWeaknesses']} of them have weaknesses found by {esc(weak_label)}"
         if i["kind"] == "unidentified":
             weak = f"; {i['withWeaknesses']} of them have weaknesses" if i["withWeaknesses"] else ""
             steps.append({"when": "Within 30 days", "tone": "normal",
-                          "text": f"Identify the {i['devices']} hosts {esc(disc_label)} found without a detectable "
-                                  f"operating system{weak}; install an agent on any that are computers."})
+                          "text": f"Identify the {i['devices']} hosts {esc(disc_label)} found but could not "
+                                  f"identify{weak}; install an agent on any that are computers."})
         elif i["kind"] == "missing" and len(names) == 1:
             urgent = sum(1 for s in steps if s["tone"] == "urgent") < 2
             steps.append({"when": "This week" if urgent else "Within 14 days", "tone": "urgent" if urgent else "normal",
@@ -1037,20 +1438,24 @@ def render_discovery(cfg, f):
     panels = []
     for x in f["discovery"]:
         b, total = x["byStatus"], x["devices"]
-        only = x["notInInventoriesByStatus"]
+        partial = b.get("Missing agent", 0) - x["noAgent"]
+        kinds = x["noAgentExpectedByClass"]
         rows = []
         if f["assessed"]:
             rows += [
                 (f"Running {join_and(req)}", b.get("Compliant", 0), BLUE, ""),
-                ("Could run an agent, none found", b.get("Missing agent", 0), RED,
-                 f"{only.get('Missing agent', 0)} in no other inventory" if only.get("Missing agent") else ""),
+                ("Could run an agent, none found", x["noAgent"], RED,
+                 f"{x['noAgentNotInInventories']} in no other inventory" if x["noAgentNotInInventories"] else ""),
+                ("Missing one of the required agents", partial, RED, ""),
                 ("Agent not reporting", b.get("Agent not reporting", 0), AMBER, ""),
             ]
         else:
             rows.append(("Agent coverage not assessed", b.get("Not assessed", 0), GREY, ""))
         rows += [
-            ("Unidentified (no OS detected)", b.get("Unidentified", 0), GREY, ""),
-            ("Network devices, no agent expected", b.get("No agent expected", 0), NEUTRAL, ""),
+            ("Unidentified", b.get("Unidentified", 0), GREY, ""),
+            ("No agent expected", b.get("No agent expected", 0), NEUTRAL,
+             " · ".join(f"{kinds[c]} {text}" for c, text in ((NETWORK_CLASS, "network gear, management cards"), (OTHER_CLASS, "phones, printers, other"))
+                       if kinds.get(c))),
         ]
         bars = []
         for i, (text, n, colour, sub) in enumerate(rows):
@@ -1072,11 +1477,57 @@ def render_discovery(cfg, f):
         latest = f" · latest results {long_date(x['latestSeen'])}" if x["latestSeen"] else ""
         panels.append(f"""
 <div class="panel col-12">
-  <div class="panel-header"><h2 class="panel-title">Hosts found on the network by {esc(x['label'])}</h2><span class="panel-subtitle">{total} hosts{latest}</span></div>
+  <div class="panel-header"><h2 class="panel-title">Hosts found on the network by {esc(x['label'])}</h2><span class="panel-subtitle">{total:,} hosts{latest}</span></div>
   <div class="ibars">{''.join(bars)}</div>
   {note}
 </div>""")
+        panels += [render_networks(n, f["assessed"]) for n in f["networks"] if n["source"] == x["source"]]
     return "".join(panels)
+
+
+def render_networks(n, assessed):
+    """Where the scanner found devices without a required agent, by network."""
+    rows = [r for r in n["rows"] if r["byStatus"].get("Missing agent")] if assessed else n["rows"]
+    if not rows:
+        return ""
+    body = []
+    for r in rows[:NETWORK_ROWS]:
+        b = r["byStatus"]
+        place = esc(r["gateway"])
+        subnets = r["subnets"][0] if len(r["subnets"]) == 1 else f"{len(r['subnets'])} subnets" if r["subnets"] else ""
+        detail = " · ".join(x for x in (r["name"], subnets, f"via {r['externalIp']}" if r["externalIp"] else "") if x)
+        scan = ("" if not n["scanDetails"] else "Not listed" if not r["listed"] else "Off" if not r["scanning"]
+                else str(r["scanners"]) if r["scanners"] is not None else "On")
+        cells = "".join(f'<td class="num">{v:,}</td>' for v in (
+            r["devices"], b.get("Compliant", 0), b.get("Missing agent", 0), b.get("Unidentified", 0), b.get("No agent expected", 0)))
+        body.append(f'<tr><td class="host">{place}<div class="when" style="font-weight:400;font-family:var(--sans)">{esc(detail)}</div></td>'
+                    f'{cells}{f"""<td class="num">{scan}</td>""" if n["scanDetails"] else ""}</tr>')
+    label = esc(n["label"])
+    notes = []
+    if len(rows) > NETWORK_ROWS:
+        rest = sum(r["byStatus"].get("Missing agent", 0) for r in rows[NETWORK_ROWS:])
+        notes.append(f"The other {len(rows) - NETWORK_ROWS} networks hold {rest} more devices missing an agent." if assessed else
+                     f"{len(rows) - NETWORK_ROWS} more networks are not shown.")
+    if assessed and n["missingOnLightlyManaged"]:
+        notes.append(f"{n['missingOnLightlyManaged']} of the devices missing an agent are on networks where {label} saw at most one "
+                     f"managed device. These can be home, guest or job-site networks, so some of those devices may not be yours.")
+    if n["notScanned"]:
+        notes.append(f"{label} has no connected scanner on {join_and(n['notScanned'][:4])}"
+                     + (f" and {len(n['notScanned']) - 4} more" if len(n["notScanned"]) > 4 else "")
+                     + ", so new devices there may go unseen.")
+    note = f'<div class="src-note">{" ".join(notes)}</div>' if notes else ""
+    heads = ["Devices", "Covered", "Missing an agent", "Uniden&shy;tified", "No agent expected"] + (["Scanners"] if n["scanDetails"] else [])
+    title = "Networks with devices missing an agent" if assessed else f"Networks {label} scanned"
+    return f"""
+<div class="panel col-12">
+  <div class="panel-header"><h2 class="panel-title">{title}</h2><span class="panel-subtitle">{len(rows)} of {n['networks']} networks seen by {label}</span></div>
+  <table class="data netlist">
+    <colgroup><col>{'<col style="width:84px">' * len(heads)}</colgroup>
+    <thead><tr><th>Network gateway</th>{''.join(f'<th style="text-align:right">{h}</th>' for h in heads)}</tr></thead>
+    <tbody>{''.join(body)}</tbody>
+  </table>
+  {note}
+</div>"""
 
 
 def render_html(cfg, f, narrative, title, customer):
@@ -1102,7 +1553,7 @@ def render_html(cfg, f, narrative, title, customer):
 <div class="kpi"><div class="kpi-label">Not reporting</div><div class="kpi-value amber">{t['agentNotReporting'] if assessed else dash}</div><div class="kpi-note">silent &gt; {days} days</div></div>
 """
     if t["unidentified"]:
-        kpis += f"""<div class="kpi"><div class="kpi-label">Unidentified hosts</div><div class="kpi-value">{t['unidentified']}</div><div class="kpi-note">found on the network, no OS</div></div>\n"""
+        kpis += f"""<div class="kpi"><div class="kpi-label">Unidentified hosts</div><div class="kpi-value">{t['unidentified']}</div><div class="kpi-note">found on the network</div></div>\n"""
     kpis += f"""<div class="kpi"><div class="kpi-label">Inactive records</div><div class="kpi-value">{t['inactive']}</div><div class="kpi-note">excluded from totals</div></div>\n"""
 
     # Data-coverage notice: a required inventory that is configured but not in this run
@@ -1116,6 +1567,8 @@ def render_html(cfg, f, narrative, title, customer):
             text = (f"No security agent inventory ({esc(join_and(missing_required))}) was available, so agent coverage "
                     f"is not assessed. The figures below describe the device inventories only.")
         notice = f'<div class="callout watch"><p><b>Data coverage.</b> {text}</p></div>'
+    if f["onlyAgentInventory"]:
+        notice += f'<div class="callout watch"><p><b>Nothing to compare with.</b> {only_agent_text(sources)}</p></div>'
 
     # Coverage by source
     ref_legend = f"Not in {refs[0]['label']}" if len(refs) == 1 else "Not in inventory"
@@ -1159,16 +1612,22 @@ def render_html(cfg, f, narrative, title, customer):
                     + ("Every active device has all required agents reporting." if assessed and active else
                        "Agent coverage was not assessed: no security agent inventory was available." if not assessed else
                        "No active devices were found.") + "</div>")
+    dl = f["deviceList"]
+    listed_where = ("" if not dl["total"] else " · listed in the device list" if dl["listed"] == dl["total"] else
+                    f" · {dl['listed']:,} in the device list")
     panel_issues = f"""
 <div class="panel col-6">
-  <div class="panel-header"><h2 class="panel-title">Devices requiring attention</h2><span class="panel-subtitle">{f['deviceList']['total']} devices{' · listed in the device list' if f['deviceList']['total'] else ''}</span></div>
+  <div class="panel-header"><h2 class="panel-title">Devices requiring attention</h2><span class="panel-subtitle">{f['deviceList']['total']:,} devices{listed_where}</span></div>
   <div class="ibars">{''.join(bars)}</div>
+  {f'<div class="src-note">{esc(not_seen_text(f))}</div>' if not_seen_text(f) else ''}
 </div>"""
 
     # Presence matrix
     max_pat = max([p["devices"] for p in f["presencePatterns"]] or [1])
     prow = []
-    for p in f["presencePatterns"]:
+    patterns = f["presencePatterns"]
+    folded = patterns[PATTERN_ROWS:] if len(patterns) > PATTERN_ROWS + 1 else []
+    for p in patterns[:len(patterns) - len(folded)]:
         present = set(p["activeIn"])
         dots = "".join(f'<td class="dotc"><span class="dot{" on" if s["name"] in present else ""}"></span></td>' for s in sources)
         absent = [s["label"] for s in required if s["name"] not in present]
@@ -1184,6 +1643,9 @@ def render_html(cfg, f, narrative, title, customer):
       <td><div class="pbar"><div class="pbar-fill" style="width:{100.0 * p['devices'] / max_pat:.1f}%"></div></div></td>
       <td class="num">{p['devices']}</td>
       <td class="note{'' if not absent else ' gap'}">{esc(note)}</td></tr>""")
+    if folded:
+        prow.append(f"""<tr><td class="note" colspan="{len(sources)}">{len(folded)} other combinations</td><td></td>
+      <td class="num">{sum(p['devices'] for p in folded)}</td><td class="note"></td></tr>""")
     wide = len(sources) > 3
     per_char = 7.6 if wide else 6.0  # the wide layout has room for headers on one line
     dot_cols = "".join(f'<col style="width:{max(48, round(per_char * len(s["label"])) + 12)}px">' for s in sources)
@@ -1214,8 +1676,8 @@ def render_html(cfg, f, narrative, title, customer):
       </div>""")
     panel_types = "" if not crow else f"""
 <div class="panel {'col-12 types-wide' if wide else 'col-4'}">
-  <div class="panel-header"><h2 class="panel-title">By device type</h2><span class="panel-subtitle">% fully covered</span></div>
-  {legend([(GREEN, 'Covered'), (AMBER, 'Silent'), (RED, 'Missing')])}
+  <div class="panel-header"><h2 class="panel-title">By device type</h2><span class="panel-subtitle">{'% fully covered' if assessed else 'agent coverage not assessed'}</span></div>
+  {legend([(GREEN, 'Covered'), (AMBER, 'Silent'), (RED, 'Missing')]) if assessed else ''}
   <div class="type-rows">{''.join(crow)}</div>
 </div>"""
 
@@ -1236,10 +1698,21 @@ def render_html(cfg, f, narrative, title, customer):
         matching = f"Devices are matched on {esc(host_rule)}."
     ip_sources = [s for s in sources if s["matchIp"]]
     ip_providers = [s["label"] for s in sources if s["ipPaths"] and not s["matchIp"]]
+    by_label = {s["name"]: s["label"] for s in sources}
     for s in ip_sources:
-        matching += (f" {esc(s['label'])} hosts are matched on their network name when it is consistent across scans"
-                     + (f", otherwise on an IP address that {esc(' or '.join(ip_providers))} reports for the device" if ip_providers else "")
-                     + "; a host that matches neither is listed by its IP address.")
+        rules = []
+        if s.get("link") and s["link"]["source"] in by_label:
+            rules.append(f"the {by_label[s['link']['source']]} agent ID")
+        rules.append("the network name" + (" when it is consistent across scans" if s.get("key") and not s["macPaths"] else ""))
+        mac_providers = [x["label"] for x in sources if x["macPaths"] and not x["matchIp"]]
+        if s["macPaths"] and mac_providers:
+            rules.append(f"the MAC address {' or '.join(mac_providers)} reports")
+        earlier = [x["label"] for x in ip_sources[:ip_sources.index(s)]]
+        if ip_providers or earlier:
+            rules.append(f"an IP address that {' or '.join(ip_providers + earlier)} reports"
+                         + (", unless the MAC or public IP shows it is another device" if s["macPaths"] or s["externalIpPaths"] else ""))
+        matching += (f" {esc(s['label'])} hosts are matched on {esc(', then '.join(rules))}; "
+                     f"a host that matches none of these is listed by its own name or IP address.")
     windows = [f"{esc(s['label'])} counts a device as seen if it found it within the last {s['staleDays']} days"
                for s in sources if s["staleDays"] != days]
     req_text = (f"{esc(join_and(s['label'] for s in required))} {'is' if n_req == 1 else 'are'} required on every active device."
@@ -1250,9 +1723,11 @@ def render_html(cfg, f, narrative, title, customer):
         req_text += (f" {esc(join_and(ref_labels))} {'is a reference inventory' if one else 'are reference inventories'} only, "
                      f"so a device that is absent from {'it' if one else 'them'} is not counted as a gap for that reason.")
     if any(s["discovery"] for s in sources):
-        req_text += (" Network devices such as firewalls, switches and power units cannot run an endpoint agent and are "
-                     "counted separately; hosts whose operating system could not be detected are listed as unidentified "
-                     "and are not part of the percentages.")
+        judges = [s["label"] for s in sources if s.get("verdict")]
+        req_text += (" Firewalls, switches, power units, server management cards, phones, printers and similar devices cannot run an endpoint agent and "
+                     "are counted separately; hosts that could not be identified are listed as unidentified. Neither is part of "
+                     "the percentages."
+                     + (f" For devices that no inventory holds, {esc(join_and(judges))} decides which of these applies." if judges else ""))
     snapshots = " · ".join(f"{esc(s['label'])} {snapshot_text(next((h['snapshot'] for h in f['sourceHealth'] if h['source'] == s['name']), None))}"
                            for s in sources)
     left_out = ""
@@ -1293,8 +1768,8 @@ def render_html(cfg, f, narrative, title, customer):
                 text = {"active": s.get("activeLabel", "Active"), "stale": "Stale", "missing": missing_label(s)}[state]
                 if d["status"] == "Unidentified" and state == "missing":
                     colour, text = NEUTRAL, "None"  # an unidentified host may not be able to run an agent at all
-                when = f' <span class="when">{short_date(seen)}</span>' if state == "stale" and seen else ""
-                cells.append(f'<td class="stc"><span class="st"><i style="background:{colour}"></i>{esc(text)}{when}</span></td>')
+                when = f'<div class="when">{short_date(seen, as_of.year)}</div>' if state == "stale" and seen else ""
+                cells.append(f'<td class="stc"><span class="st"><i style="background:{colour}"></i>{esc(text)}</span>{when}</td>')
             if weak_sources:
                 w, c = d["weaknesses"], d["confirmedWeaknesses"]
                 cells.append(f'<td class="num">{w}{f" <span class=when>({c})</span>" if c else ""}</td>' if w else
@@ -1308,16 +1783,18 @@ def render_html(cfg, f, narrative, title, customer):
             sub = f'<div class="when" style="font-weight:400;font-family:var(--sans)">{esc(" · ".join(extra))}</div>' if extra else ""
             os_text = esc(shown_os) if d["os"] else '<span class="when">Not detected</span>'
             body.append(f'<tr><td class="host">{esc(host)}{sub}</td><td>{os_text}{badge}</td>{"".join(cells)}</tr>')
-    dl = f["deviceList"]
-    listed_note = f"{dl['listed']} of {dl['total']} devices listed" if dl["listed"] < dl["total"] else f"{dl['total']} devices"
+    listed_note = (f"{dl['listed']:,} of {dl['total']:,} devices listed, all of them in devices.csv" if dl["listed"] < dl["total"]
+                   else f"{dl['total']:,} devices")
     weak_w = 64 if weak_sources else 0
-    src_w = min(100, (688 - 130 - 140 - weak_w) // max(1, len(sources)))  # 688px: the printed text width
+    tight = len(sources) >= 5
+    host_w, os_w = (124, 124) if tight else (130, 140)
+    src_w = min(100, (688 - host_w - os_w - weak_w) // max(1, len(sources)))  # 688px: the printed text width
     weak_head = f'<th style="text-align:right">{esc(weak_sources[0]["label"])} weak&shy;nesses</th>' if weak_sources else ""
     device_list = "" if not body else f"""
 <div class="panel col-12">
   <div class="panel-header"><h2 class="panel-title">Devices requiring attention</h2><span class="panel-subtitle">{listed_note} · dates show when a stale agent last reported{f" · (n) = weaknesses {esc(weak_sources[0]['label'])} confirmed" if weak_sources else ""}</span></div>
-  <table class="data devlist">
-    <colgroup><col style="width:130px"><col>{''.join(f'<col style="width:{src_w}px">' for _ in sources)}{f'<col style="width:{weak_w}px">' if weak_sources else ''}</colgroup>
+  <table class="data devlist{' tight' if tight else ''}">
+    <colgroup><col style="width:{host_w}px"><col>{''.join(f'<col style="width:{src_w}px">' for _ in sources)}{f'<col style="width:{weak_w}px">' if weak_sources else ''}</colgroup>
     <thead><tr><th>Device</th><th>Operating system</th>{''.join(f'<th>{esc(s["label"])}</th>' for s in sources)}{weak_head}</tr></thead>
     <tbody>{''.join(body)}</tbody>
   </table>
@@ -1376,11 +1853,13 @@ def cmd_render(args):
     data = load_sources(cfg, args.dumps)
     health = source_health(cfg, data, now)
     print_health(health)
+    networks = load_networks(cfg, args.dumps)
+    print_networks({n: v for n, v in networks.items() if any(h["source"] == n and h["usable"] for h in health)})
     usable = {h["source"] for h in health if h["usable"]}
     run_cfg = dict(cfg, sources=[s for s in cfg["sources"] if s["name"] in usable])
 
     devices, match_stats = build_devices(run_cfg, data, now)
-    f = compute_facts(run_cfg, cfg["sources"], devices, health, match_stats, args.account, now)
+    f = compute_facts(run_cfg, cfg["sources"], devices, health, match_stats, args.account, now, networks)
     rank = {i["label"]: n for n, i in enumerate(f["issues"])}
     class_rank = {"Server": 0, "Linux": 1, DEFAULT_CLASS: 2}
     f["_devices"].sort(key=lambda d: (rank[d["issue"]], class_rank.get(d["deviceClass"], 3),
@@ -1419,16 +1898,22 @@ def cmd_render(args):
     else:
         print(f"agent coverage NOT assessed (no required source usable) · active {t['activeDevices']} · inactive {t['inactive']}")
     if t["unidentified"] or t["noAgentExpected"]:
-        print(f"outside the percentages: unidentified {t['unidentified']} · network devices (no agent expected) {t['noAgentExpected']}")
+        print(f"outside the percentages: unidentified {t['unidentified']} · devices that can't run an agent {t['noAgentExpected']}")
     for i in f["issues"]:
         print(f"  {i['label']}: {i['devices']}")
     for x in f["discovery"]:
         print(f"  {x['label']}: {x['devices']} hosts, matched by {', '.join(f'{k} {v}' for k, v in x['matchedBy'].items()) or '-'}")
+    if f["onlyAgentInventory"]:
+        print("note: only one agent inventory is usable, so devices without that agent can't be seen; tell the user the "
+              "percentage is not a coverage measure")
     for u in f["unavailableSources"]:
         print(f"left out of the report: {u['label']}{' (required)' if u['required'] else ''}: {u['reason']}")
     dl = f["deviceList"]
     if dl["listed"] < dl["total"]:
         print(f"note: the device list shows {dl['listed']} of {dl['total']} devices (--max-listed); devices.csv has all")
+    if f["sharedAddresses"]:
+        print(f"note: devices without an agent that share their address with a device that has one, so may be the same "
+              f"machine: {len(f['sharedAddresses'])} (sharedAddresses in facts.json)")
 
 
 def main():

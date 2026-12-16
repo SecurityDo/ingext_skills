@@ -9,6 +9,7 @@
       "filter": {"isDecommissioned": false},
       "host": "computerName",
       "ip": "lastIpToMgmt",
+      "externalIp": "externalIp",
       "os": "osName",
       "lastSeen": "lastActiveDate",
       "required": true
@@ -22,6 +23,8 @@
       "host": "computerDnsName",
       "deviceId": "aadDeviceId",
       "ip": ["lastIpAddress", "ipAddresses.ipAddress"],
+      "mac": "ipAddresses.macAddress",
+      "externalIp": "lastExternalIpAddress",
       "os": "osPlatform",
       "lastSeen": "lastSeen",
       "required": true
@@ -43,6 +46,46 @@
       "lastSeen": "approximateLastSignInDateTime",
       "required": false,
       "missingLabel": "Not joined"
+    },
+    {
+      "name": "Ranger",
+      "label": "Ranger",
+      "scope": "devices that SentinelOne Ranger found on the networks around the SentinelOne agents",
+      "resource": "sentinelOneRangerDevice",
+      "key": "id",
+      "link": {"field": "agentId", "source": "SentinelOne", "sourceField": "id"},
+      "host": "hostnames",
+      "mac": "macAddress",
+      "ip": ["localIp", "ipAddresses"],
+      "externalIp": "externalIp",
+      "matchIp": true,
+      "os": ["osName", "osType"],
+      "deviceType": ["deviceType", "deviceFunction"],
+      "verdict": {
+        "field": "managedState",
+        "supported": ["Secured", "Unsecured"],
+        "unsupported": ["Unsupported"],
+        "unknown": ["Unknown"]
+      },
+      "networks": {
+        "gateway": "gatewayIpAddress",
+        "externalIp": "externalIp",
+        "subnet": "subnetAddress",
+        "inventory": {
+          "resource": "sentinelOneRangerGateway",
+          "gateway": "ip",
+          "externalIp": "externalIp",
+          "name": "networkName",
+          "agents": "numberOfAgents",
+          "scanners": "connectedRangers",
+          "scanAllowed": "allowScan"
+        }
+      },
+      "lastSeen": "lastSeen",
+      "required": false,
+      "discovery": true,
+      "activeLabel": "Seen",
+      "missingLabel": "Not seen"
     },
     {
       "name": "Horizon3",
