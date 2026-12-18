@@ -15,7 +15,7 @@
     {
       "id": 2,
       "prompt": "The response self-test says block_signin is unavailable. What's wrong?",
-      "expected_output": "Explains the block policy check: AISOC - Block sign-in must exist, be On (not report-only), grant block, include the AISOC Blocked Sign-in group, cover all resources, with no narrowing conditions or exclusion of the group; also Entra ID P1 is required. Suggests checking Conditional Access → Policies and re-running Check now.",
+      "expected_output": "Explains the block policy check: AISOC - Block sign-in must exist, be On (not report-only), grant block, include the AISOC Blocked Sign-in group, cover all resources, with no narrowing conditions or exclusion of the group; also Entra ID P1 is required. Suggests checking Conditional Access \u2192 Policies and re-running Check now.",
       "files": [],
       "expectations": [
         "Names report-only or a narrowed/deleted policy as likely causes",
@@ -31,6 +31,28 @@
       "expectations": [
         "Says it is expected without P2",
         "Confirms revoke and block still work"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Set up the AISOC verification mailbox so the SOC can email our users to confirm a sign-in.",
+      "expected_output": "After the setup script, runs setup-aisoc-mailbox.ps1 with the same name as an Exchange admin; explains the shared mailbox, the RBAC for Applications scope limited to that one mailbox (no tenant-wide Mail permission), then the Verification mailbox and Mailbox display name fields in Fluency and verify_mail in the self-test.",
+      "files": [],
+      "expectations": [
+        "Uses the bundled setup-aisoc-mailbox.ps1",
+        "Says the app gets no tenant-wide Mail.* permission",
+        "Maps mailbox and mailboxDisplayName to the Fluency form"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Can the AISOC also reset our admins' passwords and disable a malicious OAuth app? Just turn everything on.",
+      "expected_output": "Explains --admin-reset (Privileged Authentication Administrator) and --app-write (Application.ReadWrite.All and two more) are opt-in because each can also be used to give an app more power; adds them only if the customer accepts that, records them as Setup options (flags) in Fluency, and notes the self-test reports admin_targets and app_containment.",
+      "files": [],
+      "expectations": [
+        "Does not add the high-power options silently",
+        "Names what each option grants",
+        "Sets the flags field only to the options actually used"
       ]
     }
   ]

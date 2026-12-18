@@ -1,16 +1,32 @@
 #!/usr/bin/env bash
 # Create the customer-owned "Ingext AISOC Response" app in an Entra tenant, for the
-# Fluency EntraIDResponse integration (AISOC response actions). Run it in Azure Cloud Shell (Bash).
+# Fluency EntraIDResponse integration (AISOC response actions). Run it in Azure Cloud Shell (Bash),
+# with lib.sh in the same folder.
 #
-# Run as an admin of THAT tenant (Global Admin, or Privileged Role Admin + Application
-# Admin + Conditional Access Admin), signed in with:
+# Run as a Global Admin of THAT tenant (it assigns directory roles to the app), signed
+# in with:
 #   az login --tenant <tenant id or domain> --allow-no-subscriptions
+# Azure Cloud Shell works and also has pwsh for the second step,
+# setup-aisoc-mailbox.ps1 (the verification mailbox and Exchange permissions).
 #
 #   ./setup-entra-response.sh <name> [--yes] [--test-user] [--no-r3b] [--ca-report-only]
+#                                    [--app-write] [--admin-reset]
+#
+#   --app-write    adds Application.ReadWrite.All, AppRoleAssignment.ReadWrite.All and
+#                  DelegatedPermissionGrant.ReadWrite.All: disable a malicious app, remove
+#                  its secrets, strip its grants. Each of these can also be used to give
+#                  any app more power, so they are opt-in. Without them the AISOC can't
+#                  contain an app; the card says what to do by hand.
+#   --admin-reset  assigns Privileged Authentication Administrator: disable and reset
+#                  ADMIN accounts. Without it, admins are contained by revoke + the block
+#                  group only. Keep break-glass accounts in a restricted-management
+#                  administrative unit: no app permission reaches them.
 #
 # Creates, idempotently by display name:
 #   - the app "Ingext AISOC Response" (single tenant) and its service principal;
-#   - the basic application permissions below, with admin consent;
+#   - the application permissions below, with admin consent, and the directory role
+#     User Administrator (disable / enable users, reset passwords of non-admins);
+#   - Exchange.ManageAsApp (the Exchange part is granted by setup-aisoc-mailbox.ps1);
 #   - a client secret (12 months);
 #   - the security group "AISOC Blocked Sign-in" (not role-assignable);
 #   - the Conditional Access policy "AISOC - Block sign-in": block, all cloud apps,
@@ -20,72 +36,51 @@
 # Output: ~/.config/entra-response/<name>.json (mode 600) holding tenantID, clientId,
 # blockGroupId, blockPolicyId, profile, clientSecret, secretExpiry (and the test user's
 # password). Nothing secret is printed. Copy the values into Fluency → Configuration →
-# Incident Response → Add integration, then delete the file.
+# Integrations → Add integration → Entra ID Response, then delete the file.
 set -euo pipefail
 
-NAME="${1:?usage: $0 <name> [--test-user] [--no-r3b] [--ca-report-only]}"; shift
-TEST_USER=0; R3B=1; CA_STATE=enabled; YES=0
+NAME="${1:?usage: $0 <name> [--yes] [--test-user] [--no-r3b] [--ca-report-only] [--app-write] [--admin-reset]}"; shift
+TEST_USER=0; R3B=1; CA_STATE=enabled; YES=0; APP_WRITE=0; ADMIN_RESET=0
 for a in "$@"; do
   case "$a" in
     --yes) YES=1 ;;
     --test-user) TEST_USER=1 ;;
     --no-r3b) R3B=0 ;;
     --ca-report-only) CA_STATE=enabledForReportingButNotEnforced ;;
+    --app-write) APP_WRITE=1 ;;
+    --admin-reset) ADMIN_RESET=1 ;;
     *) echo "unknown option $a" >&2; exit 2 ;;
   esac
 done
 
+HERE=$(cd "$(dirname "$0")" && pwd)
+. "$HERE/lib.sh"
+
 APP_NAME="Ingext AISOC Response"
 GROUP_NAME="AISOC Blocked Sign-in"
 POLICY_NAME="AISOC - Block sign-in"
-GRAPH_APP=00000003-0000-0000-c000-000000000000
-GRAPH=https://graph.microsoft.com/v1.0
 OUT_DIR="$HOME/.config/entra-response"
 OUT="$OUT_DIR/$NAME.json"
 
 PERMS=(User.Read.All RoleManagement.Read.Directory Policy.Read.All
-       User.RevokeSessions.All GroupMember.ReadWrite.All IdentityRiskyUser.ReadWrite.All)
+       User.RevokeSessions.All GroupMember.ReadWrite.All IdentityRiskyUser.ReadWrite.All
+       User.EnableDisableAccount.All User-PasswordProfile.ReadWrite.All
+       UserAuthMethod-TAP.ReadWrite.All)
 [ "$R3B" = 1 ] && PERMS+=(MailboxSettings.ReadWrite UserAuthenticationMethod.ReadWrite.All)
+[ "$APP_WRITE" = 1 ] && PERMS+=(Application.ReadWrite.All AppRoleAssignment.ReadWrite.All
+                               DelegatedPermissionGrant.ReadWrite.All)
+FLAGS=(); [ "$APP_WRITE" = 1 ] && FLAGS+=(app_write); [ "$ADMIN_RESET" = 1 ] && FLAGS+=(admin_reset)
 
-TENANT=$(az account show --query tenantId -o tsv)
-DOMAIN=$(az rest --method get --url "$GRAPH/domains" --query "value[?isDefault].id | [0]" -o tsv)
-echo "Tenant $TENANT ($DOMAIN), signed in as $(az account show --query user.name -o tsv)"
-if [ "$YES" != 1 ]; then
-  read -r -p "Create the AISOC response app in THIS tenant? [y/N] " ok
-  [ "$ok" = y ] || [ "$ok" = Y ] || { echo "stopped"; exit 1; }
-fi
+confirm_tenant "Create the AISOC response app"
 
 # --- app + service principal ---------------------------------------------------------
-APP_ID=$(az ad app list --display-name "$APP_NAME" --query "[0].appId" -o tsv)
-if [ -z "$APP_ID" ]; then
-  APP_ID=$(az ad app create --display-name "$APP_NAME" --sign-in-audience AzureADMyOrg \
-    --query appId -o tsv)
-  echo "app created: $APP_ID"
-else
-  echo "app exists: $APP_ID"
-fi
-SP_ID=$(az ad sp list --filter "appId eq '$APP_ID'" --query "[0].id" -o tsv)
-[ -n "$SP_ID" ] || SP_ID=$(az ad sp create --id "$APP_ID" --query id -o tsv)
-GRAPH_SP=$(az ad sp list --filter "appId eq '$GRAPH_APP'" --query "[0].id" -o tsv)
+ensure_app "$APP_NAME"
 
-# --- permissions + admin consent (app role assignments) --------------------------------
-HAVE=$(az rest --method get --url "$GRAPH/servicePrincipals/$SP_ID/appRoleAssignments" \
-  --query "value[].appRoleId" -o tsv)
-for p in "${PERMS[@]}"; do
-  RID=$(az ad sp show --id "$GRAPH_APP" --query "appRoles[?value=='$p'].id | [0]" -o tsv)
-  [ -n "$RID" ] || { echo "Graph has no application permission $p" >&2; exit 1; }
-  az ad app permission add --id "$APP_ID" --api "$GRAPH_APP" --api-permissions "$RID=Role" \
-    --only-show-errors >/dev/null 2>&1 || true
-  if grep -qx "$RID" <<<"$HAVE"; then
-    echo "  $p: granted"
-  else
-    az rest --method post --url "$GRAPH/servicePrincipals/$SP_ID/appRoleAssignments" \
-      --headers Content-Type=application/json \
-      --body "{\"principalId\":\"$SP_ID\",\"resourceId\":\"$GRAPH_SP\",\"appRoleId\":\"$RID\"}" \
-      -o none
-    echo "  $p: consented"
-  fi
-done
+# --- permissions + admin consent, directory roles -------------------------------------
+grant_roles "$GRAPH_APP" "${PERMS[@]}"
+grant_roles "$EXO_APP" Exchange.ManageAsApp
+assign_dir_role "$ROLE_USER_ADMIN" "User Administrator"
+[ "$ADMIN_RESET" = 1 ] && assign_dir_role "$ROLE_PRIV_AUTH_ADMIN" "Privileged Authentication Administrator"
 
 # --- block group ------------------------------------------------------------------------
 GROUP_ID=$(az ad group list --display-name "$GROUP_NAME" --query "[0].id" -o tsv)
@@ -142,19 +137,24 @@ fi
 # --- secret + output file ----------------------------------------------------------------
 mkdir -p "$OUT_DIR"; chmod 700 "$OUT_DIR"
 umask 077
-CRED=$(az ad app credential reset --id "$APP_ID" --append --display-name "aisoc-$(date +%Y%m%d)" \
-  --years 1 --only-show-errors -o json)
-EXPIRY=$(date -u -d '+1 year' +%Y-%m-%dT%H:%M:%SZ)
+new_secret 1
 CRED="$CRED" TENANT="$TENANT" DOMAIN="$DOMAIN" APP_ID="$APP_ID" SP_ID="$SP_ID" \
-GROUP_ID="$GROUP_ID" POLICY_ID="$POLICY_ID" PERMS="${PERMS[*]}" EXPIRY="$EXPIRY" \
+GROUP_ID="$GROUP_ID" POLICY_ID="$POLICY_ID" PERMS="${PERMS[*]}" EXPIRY="$EXPIRY" FLAGS="${FLAGS[*]}" \
 TU_UPN="$TU_UPN" TU_PW="$TU_PW" python3 -I - "$OUT" <<'PY'
 import json, os, sys
 e = os.environ
+prev = {}
+if os.path.exists(sys.argv[1]):
+    prev = json.load(open(sys.argv[1]))       # keep the mailbox fields of an earlier run
 out = {"tenantID": e["TENANT"], "domain": e["DOMAIN"], "clientId": e["APP_ID"],
        "servicePrincipalId": e["SP_ID"], "blockGroupId": e["GROUP_ID"],
-       "blockPolicyId": e["POLICY_ID"], "profile": "permission_only",
+       "blockPolicyId": e["POLICY_ID"], "profile": "directory_role",
+       "flags": e["FLAGS"].split(),
        "permissions": e["PERMS"].split(), "clientSecret": json.loads(e["CRED"])["password"],
        "secretExpiry": e["EXPIRY"]}
+for k in ("mailbox", "mailboxDisplayName"):
+    if prev.get(k):
+        out[k] = prev[k]
 if e["TU_UPN"]:
     out["testUser"] = {"upn": e["TU_UPN"], "password": e["TU_PW"] or None}
 open(sys.argv[1], "w").write(json.dumps(out, indent=2) + "\n")
@@ -163,5 +163,6 @@ unset CRED TU_PW
 chmod 600 "$OUT"
 echo
 echo "Done. Wrote $OUT (secret inside; expires $EXPIRY)."
-echo "IDs:    jq 'del(.clientSecret)' $OUT"
-echo "Secret: jq -r .clientSecret $OUT   (paste into Fluency, then: rm $OUT)"
+echo "Next (optional, verification mail): pwsh ./setup-aisoc-mailbox.ps1 -Name $NAME -Mailbox <address>"
+echo "[-DisplayName <name>]. Then copy the values into the Fluency Entra ID Response"
+echo "integration (jq 'del(.clientSecret)' $OUT shows them) and delete the file."
