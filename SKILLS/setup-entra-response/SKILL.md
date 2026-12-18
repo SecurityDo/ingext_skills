@@ -1,6 +1,6 @@
 ---
 name: setup-entra-response
-version: 1.1.0
+version: 1.1.1
 description: >-
   Set up AISOC response actions on Microsoft Entra ID (the optional EntraIDResponse integration):
   the customer-owned "Ingext AISOC Response" app with fixed Graph application permissions, admin
@@ -46,13 +46,13 @@ screenshots is "AISOC Response: EntraIDResponse Setup Guide".
 
 ```bash
 base=https://raw.githubusercontent.com/SecurityDo/ingext_skills/master/SKILLS/setup-entra-response/scripts
-curl -fsSLO $base/setup-entra-response.sh -O $base/lib.sh -O $base/setup-aisoc-mailbox.ps1
+curl -fsSLO $base/setup-entra-response.sh -O $base/setup-aisoc-mailbox.ps1
 chmod +x setup-entra-response.sh
 ./setup-entra-response.sh <name>          # e.g. contoso; confirm the tenant, answer y
 jq 'del(.clientSecret)' ~/.config/entra-response/<name>.json
 ```
 
-`lib.sh` must sit next to the script. Idempotent by display name; a rerun adds a fresh secret and
+Idempotent by display name; a rerun adds a fresh secret and
 keeps the mailbox fields of an earlier run. Options:
 
 | Option | Effect |
