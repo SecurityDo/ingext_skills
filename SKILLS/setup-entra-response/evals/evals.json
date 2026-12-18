@@ -4,7 +4,7 @@
     {
       "id": 1,
       "prompt": "Set up AISOC response actions for our Entra tenant so we can block compromised users from the Teams card.",
-      "expected_output": "Checks requirements (notifications with card buttons, Entra ID P1, admin roles), gives the Cloud Shell commands for setup-entra-response.sh, maps the output to the Fluency Incident Response Add integration form, runs entra_response_check, then sets mode (Recommend then Confirm) and approvers.",
+      "expected_output": "Checks requirements (notifications with card buttons, Entra ID P1, admin roles), gives the Cloud Shell commands for setup-entra-response.sh, maps the output to the Fluency Incident Response Add integration form, runs entra_response_check, then sets the response mode (copilot by default) and approvers.",
       "files": [],
       "expectations": [
         "Uses the bundled script, not hand-picked permissions",

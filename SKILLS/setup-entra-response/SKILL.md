@@ -1,6 +1,6 @@
 ---
 name: setup-entra-response
-version: 1.1.1
+version: 1.1.2
 description: >-
   Set up AISOC response actions on Microsoft Entra ID (the optional EntraIDResponse integration):
   the customer-owned "Ingext AISOC Response" app with fixed Graph application permissions, admin
@@ -8,7 +8,7 @@ description: >-
   "AISOC - Block sign-in" Conditional Access policy, all created by the bundled Cloud Shell script;
   optionally the AISOC verification mailbox (bundled PowerShell script, Exchange RBAC scoped to one
   shared mailbox) and the opt-in setup options app_write / admin_reset; then the Fluency integration
-  form, response mode Off/Recommend/Confirm, approvers, and the read-only self-test
+  form, response mode copilot/after_hours, approvers, and the read-only self-test
   (entra_response_check). Covers requirements (P1, P2, admin roles, card buttons), Contain/Undo,
   protected accounts, secret rotation and turning it off. Triggers: "set up AISOC response", "install the EntraIDResponse
   integration", "enable Contain on the cards", "let AISOC block compromised users", "set up the
@@ -143,15 +143,16 @@ Save, then `rm ~/.config/entra-response/<name>.json` in Cloud Shell.
    containment, so the permissions are in place before those actions reach the cards; say so if
    the customer asks why they don't see them yet.
 
-2. **Response mode**: Off (no actions) · Recommend (actions as text, nothing pressable) · Confirm
-   (Contain/Undo buttons). Suggest Recommend for a week, then Confirm.
+2. **Response mode**: `copilot` (default; every step waits for an approver) or `after_hours`
+   (steps sorted into Inquire / Soft / Hard tiers for outside business hours; each still waits for
+   an approver). An account once set to Off, Recommend or Confirm counts as `copilot`.
 3. **Approvers**: emails or Entra object IDs, one per line, up to 50; empty or "Anyone verified in
    the channel" = any channel member. They also govern Close.
 
 ## 6. Operating notes
 
-- Contain only appears on new cards for compromise verdicts in Confirm mode; not on tests, failed
-  runs or closing verdicts. Before each run Fluency re-checks the block policy and refuses if it is
+- Contain only appears on new cards for verdicts that found a compromise or need the user's
+  confirmation, while the self-test passes; not on tests, failed runs or closing verdicts. Before each run Fluency re-checks the block policy and refuses if it is
   broken.
 - Never touched: privileged admins (unless `--admin-reset`), role-assignable group members,
   restricted-management AU members.
@@ -160,6 +161,6 @@ Save, then `rm ~/.config/entra-response/<name>.json` in Cloud Shell.
   (value + expiry) → Check now → delete the old secret. Rerunning the script also adds a new secret.
 - **CA as code**: add *AISOC - Block sign-in* to their repo (rename allowed, tracked by ID); a tool
   that deletes or narrows it disables blocking until restored.
-- **Off**: mode Off stops offering actions at once; delete the integration, the app, the mailbox's
+- **Off**: delete the integration and press Check now: cards stop offering actions. Delete the app, the mailbox's
   management scope and role assignments, and the "AISOC Response" role group to remove access
   entirely.
