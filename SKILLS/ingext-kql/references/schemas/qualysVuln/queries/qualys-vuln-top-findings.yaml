@@ -1,0 +1,27 @@
+description: >-
+  Most widespread critical/urgent Qualys vulnerabilities: groups open severity
+  4-5 detections by QID and ranks them by the number of affected hosts, with
+  patch availability, threat-intelligence tags, first-seen date and an age in
+  days. Shows which single fixes (one patch, one upgrade) remove the most
+  exposure. patchable == false usually means EOL software or a configuration
+  change rather than a patch.
+datatype: qualysVuln
+kql: |
+  qualysVuln
+  | where severity >= 4 and isIgnored != true
+  | summarize Hosts = dcount(hostId),
+              Patchable = any(patchable),
+              ThreatIntel = any(threatIntel),
+              CVEs = any(cves),
+              FirstSeen = min(todatetime(firstFoundDatetime))
+          by qid, title, severity
+  | extend AgeDays = datetime_diff('day', now(), FirstSeen)
+  | top 20 by Hosts desc
+tags: [qualys, vulnerability-management, remediation, patching, prioritization]
+expected_output: |
+  Illustrative values (not from a real tenant).
+
+  qid      title                                                            severity  Hosts  Patchable  ThreatIntel                                              FirstSeen             AgeDays
+  106410   EOL/Obsolete Software: Microsoft .Net Core Version 8 Detected     5         60     false      ["High_Lateral_Movement","Easy_Exploit","No_Patch",...]  2026-11-20T08:00:00Z  25
+  6060319  Microsoft Edge Based on Chromium Prior to 159.0.4402.70 ...       5         45     true       ["Easy_Exploit","High_Data_Loss","Remote_Code_Execution"] 2026-12-14T08:00:00Z  1
+  92531    Microsoft M365 Copilot for Desktop Elevation of Privilege ...     4         30     true       ["High_Lateral_Movement","Easy_Exploit","High_Data_Loss"] 2026-12-05T08:00:00Z  10

@@ -1,0 +1,28 @@
+description: >-
+  Qualys vulnerability exposure overview: counts open detections, affected hosts
+  and distinct QIDs per severity, with how many are patchable, carry CVEs, or are
+  flagged as actively exploited / CISA KEV. qualysVuln is a full snapshot of open
+  findings, so no time filter is needed. A good first query for "how exposed are
+  we" before drilling into a severity band.
+datatype: qualysVuln
+kql: |
+  qualysVuln
+  | where isIgnored != true
+  | summarize Findings = count(),
+              Hosts = dcount(hostId),
+              QIDs = dcount(qid),
+              Patchable = countif(patchable == true),
+              WithCVE = countif(array_length(cves) > 0),
+              ActivelyExploited = countif(threatIntel has "Active_Attacks" or threatIntel has "Cisa_Known_Exploited_Vulns"),
+              NewFindings = countif(status == "New")
+          by severity
+  | order by severity desc
+tags: [qualys, vulnerability-management, exposure, severity, overview]
+expected_output: |
+  severity  Findings  Hosts  QIDs  Patchable  WithCVE  ActivelyExploited  NewFindings
+  Illustrative values (not from a real tenant).
+
+  5         120       80     20    70         30       12                 15
+  4         150       60     45    140        135      10                 20
+  3         200       90     25    110        100      3                  10
+  2         400       110    8     10         8        0                  12

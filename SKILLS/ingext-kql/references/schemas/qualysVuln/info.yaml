@@ -1,0 +1,228 @@
+schema: qualysVuln
+description: >-
+  Qualys VM vulnerability detection snapshot collected by Ingext (plugin_qualys
+  1.1+) from the Qualys VM Host Detection API (/api/4.0/fo/asset/host/vm/detection/),
+  enriched with the Qualys KnowledgeBase. Each record is one OPEN detection — one
+  vulnerability (QID) on one host (plus port/protocol for network findings) — in
+  status New, Active or Re-Opened; Fixed findings are not included, they simply
+  drop out of the next snapshot. The record is flat: host identity fields
+  (hostId, ip, dns, netbios, os), the detection (qid, severity 1-5, type
+  Confirmed/Potential, status, first/last found, raw scanner results) and
+  KnowledgeBase details for the QID (title, category, CVEs, threatIntel tags,
+  patchable, solution). The whole table is replaced by every poll (every 2h), so
+  it always reflects current exposure — no dedup/arg_max needed. timestamp is
+  parsed from firstFoundDatetime and _key is hostId:qid (hostId:qid:port/protocol
+  for port-based findings). Join to qualysHost with
+  hostId == tostring(qualysHost.qwebHostId). All *Datetime fields are ISO-8601
+  STRINGS in the document — wrap them in todatetime() before comparing with ago().
+fields:
+
+  # ==========================================
+  # CORE / INGEST
+  # ==========================================
+  - name: timestamp
+    type: DateTime
+    description: "Extracted from 'firstFoundDatetime' — when Qualys first detected this vulnerability on this host (exposure age). Not the collection time: every record is from the current snapshot regardless of timestamp, so do NOT use a short time range to find 'current' vulnerabilities. Use timestamp > ago(7d) to find newly introduced findings."
+
+  - name: size
+    type: Integer
+    description: "Internal record size in bytes, used for ingestion accounting."
+
+  - name: _key
+    type: String
+    description: "Detection key: '<hostId>:<qid>', or '<hostId>:<qid>:<port>/<protocol>' for network (port-based) findings. Unique per detection within the snapshot."
+    sampleValues: ["1234567:92522", "1234567:38173:443/tcp"]
+
+  # ==========================================
+  # HOST
+  # ==========================================
+  - name: hostId
+    type: String
+    description: "Qualys VM host ID (the legacy QWEB host ID). Joins to qualysHost via hostId == tostring(qwebHostId). Stored as a string."
+    sampleValues: ["1234567"]
+
+  - name: assetId
+    type: String
+    description: "Qualys Asset Manager asset ID when returned by the API (joins to qualysHost.id). Often absent."
+    sampleValues: ["13730177"]
+
+  - name: ip
+    type: String
+    description: "Host IP address as tracked by Qualys VM. For agent-tracked hosts this is the agent-reported interface and can be shared by hosts behind NAT/VPN — group by hostId, not ip."
+    sampleValues: ["192.0.2.4"]
+
+  - name: dns
+    type: String
+    description: "DNS / host name of the host (lower-case short name or FQDN)."
+    sampleValues: ["srv-sync01.contoso.int", "desktop-0abc123"]
+
+  - name: netbios
+    type: String
+    description: "NetBIOS name of the host; empty for most non-Windows hosts."
+    sampleValues: ["SRV-SYNC01"]
+
+  - name: os
+    type: String
+    description: "Operating system string as detected by Qualys."
+    sampleValues: ["Windows Server 2019 Datacenter 64 bit Edition Version 1809 Build 17763", "Windows 11 Enterprise 64 bit Edition Version 24H2"]
+
+  - name: trackingMethod
+    type: String
+    description: "How Qualys VM tracks the host. AGENT = Cloud Agent (note: qualysHost uses 'QAGENT' for the same thing); IP / DNS / NETBIOS = scanner-based tracking."
+    sampleValues: ["AGENT", "IP"]
+
+  - name: qgHostId
+    type: String
+    description: "Qualys Cloud Agent host GUID (QG_HOSTID); present for agent-tracked hosts."
+    sampleValues: ["00000000-0000-0000-0000-000000000003"]
+
+  - name: lastScanDatetime
+    type: DateTime
+    description: "When the host was last scanned / its agent last uploaded VM data (UTC, ISO-8601 string — use todatetime())."
+    sampleValues: ["2026-12-15T12:00:00Z"]
+
+  # ==========================================
+  # DETECTION
+  # ==========================================
+  - name: qid
+    type: Integer
+    description: "Qualys vulnerability ID (QID) — the KnowledgeBase identifier of the vulnerability/check. The primary grouping key for 'which vulnerabilities are most widespread'."
+    sampleValues: ["92522", "106410", "6060319"]
+
+  - name: uniqueVulnId
+    type: String
+    description: "Qualys unique ID of this host+QID(+port) detection instance."
+    sampleValues: ["1000000001"]
+
+  - name: severity
+    type: Integer
+    description: "Qualys severity 1 (minimal) to 5 (urgent). 4 = critical, 5 = urgent; most remediation SLAs target severity >= 4. Information Gathered checks are not collected, so severity 1 is rare."
+    sampleValues: ["5", "4", "3", "2"]
+
+  - name: type
+    type: String
+    description: "Detection confidence. Confirmed = verified vulnerability; Potential = possible vulnerability that could not be confirmed (e.g. version-based, or needs auth)."
+    sampleValues: ["Confirmed", "Potential"]
+
+  - name: status
+    type: String
+    description: "Detection lifecycle status. New = first seen in the latest scan; Active = seen in more than one scan; Re-Opened = was Fixed and found again (regression). Fixed detections are excluded from the snapshot."
+    sampleValues: ["Active", "New", "Re-Opened"]
+
+  - name: port
+    type: String
+    description: "Port of a network (remote) finding; empty for host-based (agent/authenticated) findings. Stored as a string."
+    sampleValues: ["443", ""]
+
+  - name: protocol
+    type: String
+    description: "Protocol of a network finding (tcp/udp); empty for host-based findings."
+    sampleValues: ["tcp"]
+
+  - name: ssl
+    type: String
+    description: "'1' if the finding was detected over SSL/TLS, '0' otherwise. String, not boolean."
+    sampleValues: ["0", "1"]
+
+  - name: firstFoundDatetime
+    type: DateTime
+    description: "When this vulnerability was first detected on this host (UTC, ISO-8601 string). Source of 'timestamp'. Age = now() - todatetime(firstFoundDatetime) drives SLA / overdue reporting."
+    sampleValues: ["2026-09-01T08:00:00Z"]
+
+  - name: lastFoundDatetime
+    type: DateTime
+    description: "When this vulnerability was most recently detected on this host (UTC string)."
+    sampleValues: ["2026-12-15T12:00:00Z"]
+
+  - name: lastTestDatetime
+    type: DateTime
+    description: "When this QID was last tested on the host (UTC string)."
+    sampleValues: ["2026-12-15T12:00:00Z"]
+
+  - name: lastFixedDatetime
+    type: DateTime
+    description: "When this detection was last marked Fixed (UTC string). Present on Re-Opened findings and on findings that were fixed earlier and re-appeared."
+    sampleValues: ["2026-06-01T10:00:00Z"]
+
+  - name: timesFound
+    type: Integer
+    description: "Number of scans in which the vulnerability was detected on this host."
+    sampleValues: ["120"]
+
+  - name: isIgnored
+    type: Boolean
+    description: "True if the detection has been ignored in Qualys (risk accepted / false positive). Exclude from remediation counts."
+    sampleValues: ["false"]
+
+  - name: isDisabled
+    type: Boolean
+    description: "True if the QID is disabled in the Qualys subscription."
+    sampleValues: ["false"]
+
+  - name: results
+    type: String
+    description: "Raw scanner evidence for the finding — e.g. the vulnerable file path and version, or the registry key/value found. Truncated to 2 KB (suffix '...(truncated)'). Useful for 'which version is installed' questions."
+    sampleValues: ["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe  Version is  159.0.4400.10"]
+
+  # ==========================================
+  # KNOWLEDGEBASE (per QID)
+  # ==========================================
+  - name: title
+    type: String
+    description: "KnowledgeBase title of the vulnerability."
+    sampleValues: ["Microsoft Windows Security Update for December 2026", "EOL/Obsolete Software: Microsoft .Net Core Version 8 Detected"]
+
+  - name: category
+    type: String
+    description: "KnowledgeBase category (e.g. Windows, Local, Security Policy, Web server)."
+    sampleValues: ["Windows", "Local", "Security Policy"]
+
+  - name: vulnType
+    type: String
+    description: "KnowledgeBase vulnerability type: Vulnerability, Potential Vulnerability, or Information Gathered."
+    sampleValues: ["Vulnerability"]
+
+  - name: patchable
+    type: Boolean
+    description: "True if a vendor patch is available. False findings (e.g. EOL software, configuration issues) need an upgrade/config change instead of patching."
+    sampleValues: ["true", "false"]
+
+  - name: cves
+    type: Dynamic
+    description: "Array of CVE IDs mapped to the QID. Empty/absent for configuration checks and for some vendor advisories (e.g. browser updates list the vendor release in vendorRefs). Use mv-expand or 'cves has \"CVE-...\"'."
+    sampleValues: ["[\"CVE-2026-1111\", \"CVE-2026-2222\"]"]
+
+  - name: vendorRefs
+    type: Dynamic
+    description: "Array of vendor advisory/release identifiers (e.g. KB numbers, MS advisories, product release versions)."
+    sampleValues: ["[\"Edge (chromium based) 159.0.4402.70\"]"]
+
+  - name: threatIntel
+    type: Dynamic
+    description: "Array of Qualys threat-intelligence tags for the QID — the main prioritisation signal. Values include Active_Attacks, Cisa_Known_Exploited_Vulns, Exploit_Public, Easy_Exploit, Remote_Code_Execution, Privilege_Escalation, High_Lateral_Movement, High_Data_Loss, Denial_of_Service, Malware, Ransomware, Unauthenticated_Exploitation, Zero_Day, No_Patch, Patch_Available. Filter with 'threatIntel has \"Active_Attacks\"'."
+    sampleValues: ["[\"Easy_Exploit\", \"High_Data_Loss\", \"Remote_Code_Execution\"]"]
+
+  - name: patchPublishedDate
+    type: DateTime
+    description: "When the vendor patch was published (UTC string). Absent when no patch exists. Patch age = now() - todatetime(patchPublishedDate) for patch-SLA reporting."
+    sampleValues: ["2026-12-08T00:00:00Z"]
+
+  - name: publishedDatetime
+    type: DateTime
+    description: "When the QID was published in the Qualys KnowledgeBase (UTC string)."
+    sampleValues: ["2026-12-08T18:30:00Z"]
+
+  - name: cvssBase
+    type: Real
+    description: "CVSS v2 base score. Only populated when CVSS scoring is enabled in the customer's Qualys subscription; otherwise absent — use severity and threatIntel instead."
+    sampleValues: ["6.8"]
+
+  - name: cvss3Base
+    type: Real
+    description: "CVSS v3 base score. Only populated when CVSS scoring is enabled in the Qualys subscription; otherwise absent."
+    sampleValues: ["7.8"]
+
+  - name: solution
+    type: String
+    description: "KnowledgeBase remediation guidance, as HTML (contains <A>, <P>, <BR> tags). Truncated to 2 KB."
+    sampleValues: ["Customers are advised to upgrade to version 159.0.4402.70 or later"]
