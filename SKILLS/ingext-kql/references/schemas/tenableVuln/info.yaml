@@ -53,6 +53,11 @@ fields:
     description: "Name of the tenableAgent this finding was attributed to (joins tenableAgent.name). Absent for findings that trace to no Nessus Agent, which is normal for network-scanned devices (switches, printers, cameras)."
     sampleValues: ["WS-0042"]
 
+  - name: hasAgent
+    type: Boolean
+    description: "True when the finding came from, or was traced to, a Nessus Agent (agentUuid or agentName set); false for network-scanned assets. Always present from plugin_tenablecloud 1.1.1; absent on older snapshots."
+    sampleValues: ["true", "false"]
+
   - name: hostname
     type: String
     description: "Host name as reported on the finding; for network-only assets this is often the IP address."
@@ -103,8 +108,13 @@ fields:
 
   - name: severity
     type: String
-    description: "Finding severity, lower-case: critical, high, medium, low (info only when the integration sets includeInfoVulnRecords). Order by case(severity=='critical',4, severity=='high',3, severity=='medium',2, 1)."
+    description: "Finding severity, lower-case: critical, high, medium, low (info only when the integration sets includeInfoVulnRecords). A string — sort by severityRank, not by severity."
     sampleValues: ["critical", "high", "medium", "low"]
+
+  - name: severityRank
+    type: Integer
+    description: "Severity as a number for sorting and thresholds: critical 4, high 3, medium 2, low 1, info 0. On every record from plugin_tenablecloud 1.1.1; absent on older snapshots — there, use case(severity=='critical',4, severity=='high',3, severity=='medium',2, severity=='low',1, 0)."
+    sampleValues: ["4", "3", "2", "1"]
 
   - name: riskFactor
     type: String
@@ -166,17 +176,17 @@ fields:
 
   - name: vprScore
     type: Real
-    description: "Tenable Vulnerability Priority Rating, 0.1-10 — Tenable's threat-weighted priority (exploit activity, age, impact). Present only for plugins with CVEs. The best single sort key for prioritisation. Whole-number scores are stored without a decimal point, so wrap the field in todouble() in aggregations and comparisons (max(todouble(vprScore)))."
+    description: "Tenable Vulnerability Priority Rating, 0.1-10 — Tenable's threat-weighted priority (exploit activity, age, impact). Present only for plugins with CVEs. The best single sort key for prioritisation. Before plugin_tenablecloud 1.1.1, whole-number scores were stored without a decimal point (9, not 9.0); wrap the field in todouble() in aggregations and comparisons (max(todouble(vprScore))) to be safe on any snapshot."
     sampleValues: ["9.4", "6.7"]
 
   - name: cvss3BaseScore
     type: Real
-    description: "CVSS v3 base score of the plugin. Whole-number scores are stored without a decimal point, so wrap the field in todouble() in aggregations and comparisons (max(todouble(cvss3BaseScore)))."
+    description: "CVSS v3 base score of the plugin. Before plugin_tenablecloud 1.1.1, whole-number scores were stored without a decimal point (9, not 9.0); wrap the field in todouble() in aggregations and comparisons (max(todouble(cvss3BaseScore))) to be safe on any snapshot."
     sampleValues: ["9.8", "7.5"]
 
   - name: cvssBaseScore
     type: Real
-    description: "CVSS v2 base score of the plugin. Whole-number scores are stored without a decimal point, so wrap the field in todouble() in aggregations and comparisons (max(todouble(cvssBaseScore)))."
+    description: "CVSS v2 base score of the plugin. Before plugin_tenablecloud 1.1.1, whole-number scores were stored without a decimal point (9, not 9.0); wrap the field in todouble() in aggregations and comparisons (max(todouble(cvssBaseScore))) to be safe on any snapshot."
     sampleValues: ["10.0", "6.4"]
 
   - name: exploitAvailable
