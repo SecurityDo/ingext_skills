@@ -1,0 +1,31 @@
+description: >-
+  Exposure age for SLA reporting: open Tenable findings per severity bucketed
+  by days since first found (0-7, 8-30, 31-90, 91-180, >180), plus the oldest
+  open finding per severity. Typical SLAs: critical 15 days, high 30, medium
+  90 — the right-hand buckets are the overdue ones.
+datatype: tenableVuln
+kql: |
+  tenableVuln
+  | extend AgeDays = datetime_diff('day', now(), todatetime(firstFound))
+  | extend AgeBucket = case(AgeDays <= 7, "0-7d", AgeDays <= 30, "8-30d", AgeDays <= 90, "31-90d", AgeDays <= 180, "91-180d", ">180d")
+  | summarize Findings = count(),
+              d0_7 = countif(AgeBucket == "0-7d"),
+              d8_30 = countif(AgeBucket == "8-30d"),
+              d31_90 = countif(AgeBucket == "31-90d"),
+              d91_180 = countif(AgeBucket == "91-180d"),
+              over180 = countif(AgeBucket == ">180d"),
+              Assets = dcount(assetUuid),
+              OldestFound = min(todatetime(firstFound))
+          by severity
+  | extend SeverityRank = case(severity == "critical", 4, severity == "high", 3, severity == "medium", 2, severity == "low", 1, 0)
+  | order by SeverityRank desc
+  | project-away SeverityRank
+tags: [tenable, vulnerability-management, sla, exposure-age, reporting]
+expected_output: |
+  One row per severity (sanitized, illustrative values):
+
+  severity  Findings  d0_7  d8_30  d31_90  d91_180  over180  Assets  OldestFound
+  critical  455       120   180    60      40       55       100     2023-05-02T10:00:00Z
+  high      970       150   300    200     120      200      120     2022-01-10T08:00:00Z
+  medium    1530      60    150    250     270      800      330     2019-11-04T12:00:00Z
+  low       50        5     10     10      5        20       45      2021-03-15T09:00:00Z

@@ -1,0 +1,30 @@
+description: >-
+  Current Tenable exposure at a glance: open findings per severity and state,
+  with the number of affected assets, how many carry a known exploit or are
+  exploited by malware, and how many have a vendor patch. REOPENED counts show
+  regressions (fixed, then found again).
+datatype: tenableVuln
+kql: |
+  tenableVuln
+  | summarize Findings = count(),
+              Assets = dcount(assetUuid),
+              Plugins = dcount(pluginId),
+              ExploitAvailable = countif(exploitAvailable == true),
+              ExploitedByMalware = countif(exploitedByMalware == true),
+              Patchable = countif(hasPatch == true)
+          by severity, state
+  | extend SeverityRank = case(severity == "critical", 4, severity == "high", 3, severity == "medium", 2, severity == "low", 1, 0)
+  | order by SeverityRank desc, state asc
+  | project-away SeverityRank
+tags: [tenable, vulnerability-management, posture, summary]
+expected_output: |
+  One row per severity and state (sanitized, illustrative values):
+
+  severity  state     Findings  Assets  Plugins  ExploitAvailable  ExploitedByMalware  Patchable
+  critical  OPEN      410       95      40       170               90                  380
+  critical  REOPENED  45        20      12       15                8                   40
+  high      OPEN      900       110     95       300               100                 800
+  high      REOPENED  70        25      20       20                10                  60
+  medium    OPEN      1150      300     35       110               20                  600
+  medium    REOPENED  380       120     15       30                5                   150
+  low       OPEN      45        40      5        10                0                   30

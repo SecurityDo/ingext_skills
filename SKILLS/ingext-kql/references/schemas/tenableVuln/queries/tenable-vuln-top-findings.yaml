@@ -1,0 +1,33 @@
+description: >-
+  Most widespread Tenable findings: each plugin (check) with the number of
+  affected assets, its CVEs, VPR and CVSS v3, exploit and patch flags, and the
+  oldest first-found date. Use it to pick the fixes that close the most
+  exposure. Add '| where cves has "CVE-2026-1111"' before the summarize to
+  answer "where is this CVE present?".
+datatype: tenableVuln
+kql: |
+  tenableVuln
+  | where severity in ("critical", "high", "medium")
+  | summarize Assets = dcount(assetUuid),
+              Findings = count(),
+              VPR = max(todouble(vprScore)),
+              CVSS3 = max(todouble(cvss3BaseScore)),
+              ExploitAvailable = max(toint(exploitAvailable)),
+              ExploitedByMalware = max(toint(exploitedByMalware)),
+              HasPatch = max(toint(hasPatch)),
+              CVEs = take_any(cves),
+              OldestFound = min(todatetime(firstFound)),
+              Reopened = countif(state == "REOPENED")
+          by pluginId, pluginName, severity
+  | extend SeverityRank = case(severity == "critical", 3, severity == "high", 2, 1)
+  | order by SeverityRank desc, Assets desc
+  | project-away SeverityRank
+  | take 25
+tags: [tenable, vulnerability-management, top-findings, cve, remediation]
+expected_output: |
+  Top plugins by affected assets (sanitized, illustrative values):
+
+  pluginId  pluginName                                              severity  Assets  Findings  VPR   CVSS3  ExploitAvailable  ExploitedByMalware  HasPatch  CVEs                               OldestFound           Reopened
+  186543    KB5070001: Windows 11 Security Update (December 2026)   critical  85      85        9.4   9.8    1                 1                   1         ["CVE-2026-1111","CVE-2026-2222"]  2026-12-10T08:00:00Z  0
+  190002    Microsoft .NET 6 SEoL                                   critical  70      70              10     0                 0                   0         []                                 2024-11-15T00:00:00Z  5
+  51192     SSL Certificate Cannot Be Trusted                       medium    900     1300            6.5    0                 0                   0         []                                 2021-12-17T01:00:00Z  250
