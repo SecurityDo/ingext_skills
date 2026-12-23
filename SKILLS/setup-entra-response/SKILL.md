@@ -1,11 +1,11 @@
 ---
 name: setup-entra-response
-version: 1.1.2
+version: 1.2.0
 description: >-
   Set up AISOC response actions on Microsoft Entra ID (the optional EntraIDResponse integration):
-  the customer-owned "Ingext AISOC Response" app with fixed Graph application permissions, admin
+  the customer-owned "Ingext AISOC Response" app with Graph application permissions, admin
   consent and the User Administrator role, the "AISOC Blocked Sign-in" security group and the
-  "AISOC - Block sign-in" Conditional Access policy, all created by the bundled Cloud Shell script;
+  "AISOC - Block sign-in" Conditional Access policy, all created by the bundled Bash or PowerShell script;
   optionally the AISOC verification mailbox (bundled PowerShell script, Exchange RBAC scoped to one
   shared mailbox) and the opt-in setup options app_write / admin_reset; then the Fluency integration
   form, response mode copilot/after_hours, approvers, and the read-only self-test
@@ -26,8 +26,8 @@ screenshots is "AISOC Response: EntraIDResponse Setup Guide".
 > **What you (Claude) do and do not do.** The customer's admin runs the scripts and fills the
 > Fluency form. You check requirements, hand over exact commands, explain the field mapping, then run
 > `entra_response_check` and explain the result. **Never ask for or accept the client secret in the
-> chat**; it goes from Cloud Shell straight into the Fluency form. Never suggest broader permissions
-> than the set below, and never add `--app-write` or `--admin-reset` unless the customer asks for
+> chat**; it goes from the script's output file straight into the Fluency form. Never suggest broader permissions
+> than the set below, and never add `--app-write` or `--admin-reset` (`-AppWrite`, `-AdminReset`) unless the customer asks for
 > them after reading what they grant (section 2).
 
 ## 1. Requirements (check each with the user)
@@ -35,14 +35,21 @@ screenshots is "AISOC Response: EntraIDResponse Setup Guide".
 | Need | Why | Without it |
 |---|---|---|
 | AISOC notifications to Slack/Teams with **Card buttons** on | the buttons live on the cards | run `setup-aisoc-notifications` first |
-| **Entra ID P1** | Conditional Access does the blocking | revoke only |
+| **Entra ID P1** | Conditional Access does the blocking | none: the self-test fails, so cards offer no actions |
 | Entra ID P2 (optional) | mark compromised | that action shows "No" in the self-test (expected) |
 | **Global Admin**, or Privileged Role Admin + Application Admin + Conditional Access Admin | create the app, consent, assign User Administrator to it, create the CA policy | the script stops or prints manual CA steps |
 | Exchange admin (only for the verification mailbox) | shared mailbox + Exchange RBAC for Applications | no verification mail; everything else works |
 | Fluency admin on the site | add the integration, set approvers | |
 | Break-glass accounts in a **restricted management administrative unit** | Graph application permissions and directory roles do not reach them | recommended, not required |
 
-## 2. Run the setup script (customer, Azure Cloud Shell → Bash)
+## 2. Run the setup script (customer)
+
+Two versions create the same objects by the same names and write the same output file, so either can
+rerun after the other. Use the PowerShell one when the tenant has no Azure subscription (Cloud Shell
+asks for one) or the admin works on Windows; ask which they prefer otherwise.
+
+**Azure Cloud Shell → Bash** (also Bash on Linux, macOS or WSL with `az`, `python3` and `jq`, after
+`az login --tenant <domain> --allow-no-subscriptions`):
 
 ```bash
 base=https://raw.githubusercontent.com/SecurityDo/ingext_skills/master/SKILLS/setup-entra-response/scripts
@@ -52,13 +59,29 @@ chmod +x setup-entra-response.sh
 jq 'del(.clientSecret)' ~/.config/entra-response/<name>.json
 ```
 
+**PowerShell 7 on Windows, Linux or macOS** (no Azure CLI, no subscription):
+
+```powershell
+Install-Module Microsoft.Graph.Authentication -Scope CurrentUser
+$base = 'https://raw.githubusercontent.com/SecurityDo/ingext_skills/master/SKILLS/setup-entra-response/scripts'
+Invoke-WebRequest "$base/setup-entra-response.ps1" -OutFile setup-entra-response.ps1
+Invoke-WebRequest "$base/setup-aisoc-mailbox.ps1" -OutFile setup-aisoc-mailbox.ps1
+pwsh ./setup-entra-response.ps1 -Name <name>          # sign in, confirm the tenant, answer y
+```
+
+It signs in to **Microsoft Graph Command Line Tools** and asks the admin to consent to the delegated
+permissions it uses for the run; "Consent on behalf of your organization" is not needed. `-Device`
+signs in with a code (no browser on the machine); `-Tenant <domain>` picks the tenant when the
+admin's account is a guest there. It prints the values for the form, all but the secret.
+
 Idempotent by display name; a rerun adds a fresh secret and
-keeps the mailbox fields of an earlier run. Options:
+keeps the mailbox fields of an earlier run. Options (PowerShell: `-NoR3b`, `-CaReportOnly`, `-AppWrite`,
+`-AdminReset`, `-TestUser`):
 
 | Option | Effect |
 |---|---|
 | `--no-r3b` | leaves out `MailboxSettings.ReadWrite` and `UserAuthenticationMethod.ReadWrite.All` (no inbox-rule or MFA-method actions) |
-| `--ca-report-only` | creates the policy in report-only; block stays unavailable until it is turned On |
+| `--ca-report-only` | creates the policy in report-only; the self-test fails and cards offer no response actions until it is turned On |
 | `--app-write` | **opt-in, high power**: `Application.ReadWrite.All`, `AppRoleAssignment.ReadWrite.All`, `DelegatedPermissionGrant.ReadWrite.All`, to disable a malicious app, remove its secrets and strip its grants. Each of these can also give any app more power. Without it the card tells the customer how to contain an app by hand |
 | `--admin-reset` | **opt-in, high power**: assigns Privileged Authentication Administrator, to disable and reset **admin** accounts. Without it admins are contained by revoke + the block group only |
 | `--test-user` | creates a cloud test user `aisoc-test1@<default domain>` for a first trial |
@@ -83,7 +106,7 @@ stored in the integration. The app gets **no** tenant-wide `Mail.*` permission.
 If the CA policy fails (missing role), the script prints manual steps; after creating it in Entra
 (Conditional Access → Policies → New policy, as in the table), rerun the script.
 
-## 3. Verification mailbox (optional, customer, Cloud Shell → PowerShell)
+## 3. Verification mailbox (optional, customer)
 
 The AISOC can email a user "was this you?" from a mailbox in the customer's own domain, so the mail is
 internal and a reply closes many tickets. Skip this section to run without verification mail.
@@ -92,7 +115,9 @@ internal and a reply closes many tickets. Skip this section to run without verif
 pwsh ./setup-aisoc-mailbox.ps1 -Name <name> -Mailbox fluency-soc@<domain> [-DisplayName "Fluency SOC"]
 ```
 
-Run after section 2, as an Exchange admin, with the same `<name>`. Idempotent. It creates the shared
+Run after section 2, on the same machine (it reads that script's output file), as an Exchange admin,
+with the same `<name>`. Cloud Shell has what it needs; elsewhere, first
+`Install-Module ExchangeOnlineManagement -Scope CurrentUser`. Idempotent. It creates the shared
 mailbox (no licence), registers the app in Exchange, and grants `Application Mail.Send` +
 `Application Mail.ReadWrite` on **that mailbox only** (Exchange RBAC for Applications, a management
 scope holding one mailbox). Unless `-NoExchangeActions`, it also adds the app to the role group
@@ -101,6 +126,9 @@ transport rules. It writes `mailbox` and `mailboxDisplayName` into the same JSON
 on a machine without a browser.
 
 ## 4. Fluency form (customer)
+
+Set the **Approvers** first (section 5, item 3; same page, no integration needed): until people are named,
+anyone in the channel can press Contain as soon as the self-test passes.
 
 Configuration → **Incident Response** → **Add integration** (or Configuration → **Integrations** →
 **Add integration**) → **Entra ID Response**:
@@ -112,14 +140,15 @@ Configuration → **Incident Response** → **Add integration** (or Configuratio
 | Application (client) ID | `clientId` |
 | Containment > Block group object ID | `blockGroupId` |
 | Containment > Conditional Access policy ID | `blockPolicyId` |
-| Containment > Permission profile | **With User Administrator** (`profile: directory_role`; the script assigns that role) |
+| Containment > Permission profile | change it to **With User Administrator** (`profile: directory_role`; the script assigns that role); the form opens on Permissions only |
 | Containment > Setup options | `flags`: pick `app_write` and/or `admin_reset`, only those the script was run with; none otherwise |
 | Verification mail > Verification mailbox | `mailbox` (leave empty if section 3 was skipped) |
-| Verification mail > Mailbox display name | `mailboxDisplayName` |
+| Verification mail > Mailbox display name | `mailboxDisplayName`; type it, the gray text is only an example |
 | Client secret expiry (UTC) | `secretExpiry` |
-| Client secret value | `jq -r .clientSecret ~/.config/entra-response/<name>.json` (the Value, not the Secret ID); paste into Fluency only |
+| Client secret value | `jq -r .clientSecret ~/.config/entra-response/<name>.json`, or in PowerShell `(Get-Content ~/.config/entra-response/<name>.json -Raw \| ConvertFrom-Json).clientSecret` (the Value, not the Secret ID); paste into Fluency only |
 
-Save, then `rm ~/.config/entra-response/<name>.json` in Cloud Shell.
+Save, then delete the output file where the script ran: `rm ~/.config/entra-response/<name>.json`
+(also works in PowerShell).
 
 ## 5. Self-test, mode, approvers
 

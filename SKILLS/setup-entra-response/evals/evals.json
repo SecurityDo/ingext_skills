@@ -54,6 +54,17 @@
         "Names what each option grants",
         "Sets the flags field only to the options actually used"
       ]
+    },
+    {
+      "id": 6,
+      "prompt": "Our tenant only has Microsoft 365, no Azure subscription, and I'm on a Windows laptop. How do I run the AISOC response setup?",
+      "expected_output": "Gives the PowerShell version: install Microsoft.Graph.Authentication, download setup-entra-response.ps1, run it in PowerShell 7 with -Name, sign in and consent, confirm the tenant; then the same Fluency form mapping. For the verification mailbox, setup-aisoc-mailbox.ps1 on the same computer with ExchangeOnlineManagement.",
+      "files": [],
+      "expectations": [
+        "Uses the bundled setup-entra-response.ps1, not Cloud Shell or a hand-made port",
+        "Uses the PowerShell parameter names, not the Bash options",
+        "Says to delete the output file after pasting the secret into Fluency"
+      ]
     }
   ]
 }
