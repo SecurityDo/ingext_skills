@@ -15,10 +15,10 @@ Run as a Global Admin of THAT tenant (it assigns directory roles to the app):
   -Tenant      tenant ID or domain to sign in to; needed when your account is a guest there.
   -Device      sign in with a device code (a machine without a browser, e.g. over SSH).
   -AppWrite    adds Application.ReadWrite.All, AppRoleAssignment.ReadWrite.All and
-               DelegatedPermissionGrant.ReadWrite.All: disable a malicious app, remove
-               its secrets, strip its grants. Each of these can also be used to give
-               any app more power, so they are opt-in. Without them the AISOC can't
-               contain an app; the card says what to do by hand.
+               DelegatedPermissionGrant.ReadWrite.All, the permissions to disable a
+               malicious app, remove its secrets and strip its grants. Not used yet:
+               no card action contains an app, with or without them. Each can also be
+               used to give any app more power, so leave them out.
   -AdminReset  assigns Privileged Authentication Administrator, the role that can
                disable and reset ADMIN accounts. Not used yet: the AISOC refuses every
                action on an admin account, with or without it, so leave it out. Keep

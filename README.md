@@ -1008,8 +1008,8 @@ troubleshooting. Credentials are entered only in the Fluency form, never in the 
 in PowerShell for the admin's own computer (no Azure subscription needed), creates the customer's
 "Ingext AISOC Response" app with a fixed set of Graph application permissions, the "AISOC Blocked
 Sign-in" group and the "AISOC - Block sign-in" Conditional Access policy, and assigns User
-Administrator to the app; opt-in `--app-write` for app containment, and `--admin-reset`, a role for
-admin accounts that is not used yet (AISOC refuses to act on admins).
+Administrator to the app; opt-in `--app-write` and `--admin-reset` add permissions for app
+containment and admin accounts that no card action uses yet.
 A second bundled script sets up the optional verification mailbox (one shared mailbox, Exchange RBAC
 scoped to it). Then the Fluency Incident Response page: the integration fields, response mode
 (copilot / after_hours), approvers, and the read-only self-test. Covers requirements (Entra ID

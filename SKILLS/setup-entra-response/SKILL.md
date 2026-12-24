@@ -82,7 +82,7 @@ keeps the mailbox fields of an earlier run. Options (PowerShell: `-NoR3b`, `-CaR
 |---|---|
 | `--no-r3b` | leaves out `MailboxSettings.ReadWrite` and `UserAuthenticationMethod.ReadWrite.All` (no inbox-rule or MFA-method actions) |
 | `--ca-report-only` | creates the policy in report-only; the self-test fails and cards offer no response actions until it is turned On |
-| `--app-write` | **opt-in, high power**: `Application.ReadWrite.All`, `AppRoleAssignment.ReadWrite.All`, `DelegatedPermissionGrant.ReadWrite.All`, to disable a malicious app, remove its secrets and strip its grants. Each of these can also give any app more power. Without it the card tells the customer how to contain an app by hand |
+| `--app-write` | **opt-in, high power, not used yet**: `Application.ReadWrite.All`, `AppRoleAssignment.ReadWrite.All`, `DelegatedPermissionGrant.ReadWrite.All`, the permissions to disable a malicious app, remove its secrets and strip its grants. Each of these can also give any app more power, and no card action uses them: with or without the option, the customer contains an app by hand in the Entra admin center. Recommend leaving it out |
 | `--admin-reset` | **opt-in, high power, not used yet**: assigns Privileged Authentication Administrator, the role that can disable and reset **admin** accounts. It does not let AISOC act on an admin: every action on an admin account is refused, with or without it. Recommend leaving it out |
 | `--test-user` | creates a cloud test user `aisoc-test1@<default domain>` for a first trial |
 
@@ -164,7 +164,7 @@ Save, then delete the output file where the script ran: `rm ~/.config/entra-resp
    | verify_mail unavailable | no mailbox in the integration, mailbox not readable, or the app holds a tenant-wide `Mail.*` permission (not scoped) | run section 3; remove any `Mail.*` Graph permission from the app |
    | disable_user / reset_password / create_tap unavailable | User Administrator not assigned, or a permission missing | rerun the script |
    | admin_targets unavailable | no `--admin-reset` | expected; AISOC refuses admin accounts either way |
-   | app_containment unavailable | no `--app-write` | expected unless the customer opted in |
+   | app_containment unavailable | no `--app-write` | expected; no card action contains an app either way |
    | secret expires in < 30 days | rotation due | section 6 |
 
    The cards run revoke sessions, block sign-in, mark compromised and turn off the inbox rule.
