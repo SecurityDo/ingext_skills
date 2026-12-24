@@ -1,8 +1,8 @@
 <#
 Step 2 of the EntraIDResponse setup (optional): the AISOC
 verification mailbox and the app's Exchange permissions. Run after
-setup-entra-response.sh, as an Exchange admin of the same tenant, in pwsh with the
-ExchangeOnlineManagement module (Azure Cloud Shell has both):
+setup-entra-response.sh or .ps1, on the same machine, as an Exchange admin of the same
+tenant, in pwsh with the ExchangeOnlineManagement module (Azure Cloud Shell has both):
 
   pwsh ./setup-aisoc-mailbox.ps1 -Name contoso -Mailbox fluency-soc@contoso.com `
        [-DisplayName "Fluency SOC"] [-NoExchangeActions] [-Device]
@@ -19,7 +19,7 @@ Idempotent. It
     (Mail Recipients, Transport Rules): remove forwarding, mailbox delegates and transport
     rules an attacker set (each run approved like every other action);
   - writes mailbox and mailboxDisplayName into ~/.config/entra-response/<Name>.json,
-    which setup-entra-response.sh created.
+    which setup-entra-response.sh or .ps1 created.
 #>
 param(
   [Parameter(Mandatory)] [string] $Name,
@@ -32,7 +32,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $file = Join-Path $HOME ".config/entra-response/$Name.json"
-if (-not (Test-Path $file)) { throw "missing ${file}: run setup-entra-response.sh $Name first" }
+if (-not (Test-Path $file)) { throw "missing ${file}: run setup-entra-response.sh or .ps1 for $Name first" }
 $cfg = Get-Content $file -Raw | ConvertFrom-Json
 $appId = $cfg.clientId; $spId = $cfg.servicePrincipalId
 if (-not $appId -or -not $spId) { throw "${file} has no clientId / servicePrincipalId" }

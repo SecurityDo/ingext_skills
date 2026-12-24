@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Create the customer-owned "Ingext AISOC Response" app in an Entra tenant, for the
-# Fluency EntraIDResponse integration (AISOC response actions). Run it in Azure Cloud Shell (Bash).
-# Self-contained: needs az (signed in to the customer tenant) and python3.
+# Fluency EntraIDResponse integration (AISOC response actions). Run it in Azure Cloud Shell (Bash),
+# or in Bash on Linux, macOS or WSL. Self-contained: needs az (signed in to the customer
+# tenant) and python3. setup-entra-response.ps1 does the same from PowerShell, without az.
 #
 # Run as a Global Admin of THAT tenant (it assigns directory roles to the app), signed
 # in with:
@@ -13,14 +14,15 @@
 #                                    [--app-write] [--admin-reset]
 #
 #   --app-write    adds Application.ReadWrite.All, AppRoleAssignment.ReadWrite.All and
-#                  DelegatedPermissionGrant.ReadWrite.All: disable a malicious app, remove
-#                  its secrets, strip its grants. Each of these can also be used to give
-#                  any app more power, so they are opt-in. Without them the AISOC can't
-#                  contain an app; the card says what to do by hand.
-#   --admin-reset  assigns Privileged Authentication Administrator: disable and reset
-#                  ADMIN accounts. Without it, admins are contained by revoke + the block
-#                  group only. Keep break-glass accounts in a restricted-management
-#                  administrative unit: no app permission reaches them.
+#                  DelegatedPermissionGrant.ReadWrite.All, the permissions to disable a
+#                  malicious app, remove its secrets and strip its grants. Not used yet:
+#                  no card action contains an app, with or without them. Each can also be
+#                  used to give any app more power, so leave them out.
+#   --admin-reset  assigns Privileged Authentication Administrator, the role that can
+#                  disable and reset ADMIN accounts. Not used yet: the AISOC refuses every
+#                  action on an admin account, with or without it, so leave it out. Keep
+#                  break-glass accounts in a restricted-management administrative unit:
+#                  no app permission reaches them.
 #
 # Creates, idempotently by display name:
 #   - the app "Ingext AISOC Response" (single tenant) and its service principal;
@@ -37,6 +39,8 @@
 # blockGroupId, blockPolicyId, profile, clientSecret, secretExpiry (and the test user's
 # password). Nothing secret is printed. Copy the values into Fluency → Configuration →
 # Integrations → Add integration → Entra ID Response, then delete the file.
+# Keep it running on macOS: Bash 3.2 (an empty array is "unbound" under set -u) and BSD tools
+# (date has no -d).
 set -euo pipefail
 
 NAME="${1:?usage: $0 <name> [--yes] [--test-user] [--no-r3b] [--ca-report-only] [--app-write] [--admin-reset]}"; shift
@@ -62,6 +66,11 @@ EXO_APP=00000002-0000-0ff1-ce00-000000000000        # Office 365 Exchange Online
 # Directory role template ids (Entra built-in roles).
 ROLE_USER_ADMIN=fe930be7-5e62-47db-91af-98c3a49a38b1
 ROLE_PRIV_AUTH_ADMIN=7be44c8a-adaf-4e2a-84d6-ab2649e08a13
+
+# Checked before anything is created. python3 is run, not just looked up: on macOS the
+# command exists without the developer tools behind it.
+command -v az >/dev/null || { echo "az (Azure CLI) is not installed" >&2; exit 1; }
+python3 -I -c '' 2>/dev/null || { echo "python3 is not installed" >&2; exit 1; }
 
 # confirm_tenant <what>: show the tenant and ask, unless YES=1.
 confirm_tenant() {
@@ -131,11 +140,25 @@ assign_dir_role() {
   fi
 }
 
-# new_secret <years>: append a client secret; sets CRED (JSON) and EXPIRY (RFC 3339).
+# years_from_now <years>: that date, RFC 3339 UTC. In python3, as date differs between systems.
+years_from_now() {
+  python3 -I -c '
+import datetime, sys
+now = datetime.datetime.now(datetime.timezone.utc)
+year = now.year + int(sys.argv[1])
+try:
+    end = now.replace(year=year)
+except ValueError:  # 29 February
+    end = now.replace(year=year, day=28)
+print(end.strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1"
+}
+
+# new_secret <years>: append a client secret; sets CRED (JSON) and EXPIRY (RFC 3339). The
+# expiry comes first: a failure after the reset would leave a secret nobody has.
 new_secret() {
+  EXPIRY=$(years_from_now "$1")
   CRED=$(az ad app credential reset --id "$APP_ID" --append --display-name "aisoc-$(date +%Y%m%d)" \
     --years "$1" --only-show-errors -o json)
-  EXPIRY=$(date -u -d "+$1 year" +%Y-%m-%dT%H:%M:%SZ)
 }
 
 APP_NAME="Ingext AISOC Response"
@@ -221,7 +244,7 @@ mkdir -p "$OUT_DIR"; chmod 700 "$OUT_DIR"
 umask 077
 new_secret 1
 CRED="$CRED" TENANT="$TENANT" DOMAIN="$DOMAIN" APP_ID="$APP_ID" SP_ID="$SP_ID" \
-GROUP_ID="$GROUP_ID" POLICY_ID="$POLICY_ID" PERMS="${PERMS[*]}" EXPIRY="$EXPIRY" FLAGS="${FLAGS[*]}" \
+GROUP_ID="$GROUP_ID" POLICY_ID="$POLICY_ID" PERMS="${PERMS[*]}" EXPIRY="$EXPIRY" FLAGS="${FLAGS[*]-}" \
 TU_UPN="$TU_UPN" TU_PW="$TU_PW" python3 -I - "$OUT" <<'PY'
 import json, os, sys
 e = os.environ
