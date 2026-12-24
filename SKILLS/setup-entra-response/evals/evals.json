@@ -47,9 +47,10 @@
     {
       "id": 5,
       "prompt": "Can the AISOC also reset our admins' passwords and disable a malicious OAuth app? Just turn everything on.",
-      "expected_output": "Explains --admin-reset (Privileged Authentication Administrator) and --app-write (Application.ReadWrite.All and two more) are opt-in because each can also be used to give an app more power; adds them only if the customer accepts that, records them as Setup options (flags) in Fluency, and notes the self-test reports admin_targets and app_containment.",
+      "expected_output": "Says no to the first part: AISOC refuses every action on an admin account, and --admin-reset (Privileged Authentication Administrator) does not change that, so recommends leaving it out and containing an admin by hand in Entra. Explains --app-write (Application.ReadWrite.All and two more) is opt-in because it can also be used to give an app more power; adds an option only if the customer accepts that, records them as Setup options (flags) in Fluency, and notes the self-test reports admin_targets and app_containment.",
       "files": [],
       "expectations": [
+        "Says AISOC does not act on admin accounts, with or without --admin-reset",
         "Does not add the high-power options silently",
         "Names what each option grants",
         "Sets the flags field only to the options actually used"

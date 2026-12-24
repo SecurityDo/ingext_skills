@@ -18,10 +18,11 @@
 #                  its secrets, strip its grants. Each of these can also be used to give
 #                  any app more power, so they are opt-in. Without them the AISOC can't
 #                  contain an app; the card says what to do by hand.
-#   --admin-reset  assigns Privileged Authentication Administrator: disable and reset
-#                  ADMIN accounts. Without it, admins are contained by revoke + the block
-#                  group only. Keep break-glass accounts in a restricted-management
-#                  administrative unit: no app permission reaches them.
+#   --admin-reset  assigns Privileged Authentication Administrator, the role that can
+#                  disable and reset ADMIN accounts. Not used yet: the AISOC refuses every
+#                  action on an admin account, with or without it, so leave it out. Keep
+#                  break-glass accounts in a restricted-management administrative unit:
+#                  no app permission reaches them.
 #
 # Creates, idempotently by display name:
 #   - the app "Ingext AISOC Response" (single tenant) and its service principal;

@@ -83,7 +83,7 @@ keeps the mailbox fields of an earlier run. Options (PowerShell: `-NoR3b`, `-CaR
 | `--no-r3b` | leaves out `MailboxSettings.ReadWrite` and `UserAuthenticationMethod.ReadWrite.All` (no inbox-rule or MFA-method actions) |
 | `--ca-report-only` | creates the policy in report-only; the self-test fails and cards offer no response actions until it is turned On |
 | `--app-write` | **opt-in, high power**: `Application.ReadWrite.All`, `AppRoleAssignment.ReadWrite.All`, `DelegatedPermissionGrant.ReadWrite.All`, to disable a malicious app, remove its secrets and strip its grants. Each of these can also give any app more power. Without it the card tells the customer how to contain an app by hand |
-| `--admin-reset` | **opt-in, high power**: assigns Privileged Authentication Administrator, to disable and reset **admin** accounts. Without it admins are contained by revoke + the block group only |
+| `--admin-reset` | **opt-in, high power, not used yet**: assigns Privileged Authentication Administrator, the role that can disable and reset **admin** accounts. It does not let AISOC act on an admin: every action on an admin account is refused, with or without it. Recommend leaving it out |
 | `--test-user` | creates a cloud test user `aisoc-test1@<default domain>` for a first trial |
 
 It creates:
@@ -163,7 +163,7 @@ Save, then delete the output file where the script ran: `rm ~/.config/entra-resp
    | confirm_compromised unavailable, 403 not licensed | no Entra ID P2 | expected |
    | verify_mail unavailable | no mailbox in the integration, mailbox not readable, or the app holds a tenant-wide `Mail.*` permission (not scoped) | run section 3; remove any `Mail.*` Graph permission from the app |
    | disable_user / reset_password / create_tap unavailable | User Administrator not assigned, or a permission missing | rerun the script |
-   | admin_targets unavailable | no `--admin-reset` | expected unless the customer opted in |
+   | admin_targets unavailable | no `--admin-reset` | expected; AISOC refuses admin accounts either way |
    | app_containment unavailable | no `--app-write` | expected unless the customer opted in |
    | secret expires in < 30 days | rotation due | section 6 |
 
@@ -183,8 +183,9 @@ Save, then delete the output file where the script ran: `rm ~/.config/entra-resp
 - Contain only appears on new cards for verdicts that found a compromise or need the user's
   confirmation, while the self-test passes; not on tests, failed runs or closing verdicts. Before each run Fluency re-checks the block policy and refuses if it is
   broken.
-- Never touched: privileged admins (unless `--admin-reset`), role-assignable group members,
-  restricted-management AU members.
+- Never touched, whatever options the script was run with: admins (any active or eligible directory
+  role), role-assignable group members, guests, restricted-management AU members. The customer
+  contains an admin by hand in the Entra admin center.
 - Revoked sessions cannot be undone; the block, risk and inbox rule can.
 - **Rotate yearly**: Entra → app → Certificates & secrets → New client secret → Fluency Edit Secret
   (value + expiry) → Check now → delete the old secret. Rerunning the script also adds a new secret.
