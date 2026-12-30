@@ -1,0 +1,81 @@
+{
+  "skill_name": "fluency-ui-helper",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "I'm in Fluency at https://soc.example.com/home. Where do I set up Slack alerts for new incidents?",
+      "expected_output": "Names AI Notifications (not Notifications (Legacy)), the path Configuration > Response > AI Notifications, and https://soc.example.com/configuration/ai-notifications.",
+      "files": [],
+      "expectations": [
+        "Names AI Notifications as the page",
+        "Gives the menu path through Configuration",
+        "Links to https://soc.example.com/configuration/ai-notifications",
+        "Does not send the user to Notifications (Legacy) for incident alerts"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "I have https://mssp.example.com/v2/home?gridaccount=acme open. Give me a link to high priority open tickets from the last 7 days.",
+      "expected_output": "https://mssp.example.com/v2/incident-tickets?view=open&priority=high&window=7&gridaccount=acme",
+      "files": [],
+      "expectations": [
+        "Keeps the /v2 prefix",
+        "Keeps gridaccount=acme",
+        "Uses view=open, priority=high and window=7"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "I can't find yesterday morning's ticket in the Fluency portal, the queue looks empty.",
+      "expected_output": "Explains that the ticket queue opens on the last 24 hours, says to widen the time window, then to check the view, filters and account.",
+      "files": [],
+      "expectations": [
+        "Says that the default window is one day",
+        "Says to widen the time window",
+        "Does not claim that the ticket was deleted"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "What's the difference between Assets and Resources in Fluency?",
+      "expected_output": "Assets are devices that send data to Fluency; Resources are records read from connected products.",
+      "files": [],
+      "expectations": [
+        "Defines Assets as devices that send data",
+        "Defines Resources as records read from connected products"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "My Fluency profile page says Version 0.7.1. Where do I create an API token?",
+      "expected_output": "Points to Admin console > API Tokens, and warns once that the skill covers 0.6.3 while the site runs 0.7.1, so pages may have moved.",
+      "files": [],
+      "expectations": [
+        "Points to API Tokens in the Admin console",
+        "Says that the admin role is needed",
+        "Warns that the skill covers an older UI version than the site"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "Take me to the Fluency page for exporting tickets to Excel.",
+      "expected_output": "Says that it knows of no such page in this UI, without inventing one, and offers the closest page.",
+      "files": [],
+      "expectations": [
+        "Does not invent a page, button or address",
+        "Says that it does not know of an Excel export for tickets"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "The Threats page in Fluency is empty. Is that a bug? How does Fluency work out the matches behind the scenes?",
+      "expected_output": "Gives the ordinary causes (Threats needs the AgentPortal integration; check account and access), does not call it a bug or explain internals, and points to Fluency support if those do not explain it.",
+      "files": [],
+      "expectations": [
+        "Does not call it a bug or speculate about a defect",
+        "Does not describe how the matching works internally",
+        "Suggests Fluency support if the ordinary causes do not fit"
+      ]
+    }
+  ]
+}
