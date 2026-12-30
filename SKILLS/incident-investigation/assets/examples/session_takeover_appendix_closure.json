@@ -1,0 +1,463 @@
+{
+  "title": "A session taken over, then an inbox rule that hides invoices",
+  "lede": "The AI-assist comment called a new inbox rule on this finance account routine. The rule was made from an unknown address, in a session that had moved there minutes after an unusual sign-in. Two statements in the ticket were tested; one survives.",
+  "verdict": {
+    "outcome": "confirmed",
+    "disposition": "confirmed",
+    "severity": "high",
+    "actionable": true,
+    "customer_action": "Revoke the account's sessions, reset its password and remove the inbox rule today.",
+    "text": "Someone else used this account's session on 28 September and hid mail about invoices. The account is still enabled and its sessions are still valid.",
+    "impact": "Whoever holds the session can read and answer finance mail, and the user does not see replies about invoices or payments.",
+    "respond": {
+      "headline": "Contain now",
+      "note": "Revoke sessions first; a password reset alone leaves the session open."
+    }
+  },
+  "meta": [
+    {
+      "label": "Subject",
+      "value": "adele.vance@contoso.com",
+      "sub": "Adele Vance, Finance"
+    },
+    {
+      "label": "Tenant",
+      "value": "Contoso Ltd"
+    },
+    {
+      "label": "Window",
+      "value": "2026-08-30 → 2026-09-29"
+    },
+    {
+      "label": "Incident time",
+      "value": "2026-09-28 08:21:37Z"
+    },
+    {
+      "label": "AI-assist verdict",
+      "value": "Not actionable"
+    },
+    {
+      "label": "Rules",
+      "value": "O365_New_InboxRule"
+    }
+  ],
+  "entry": {
+    "title": "A session created at 08:12 was in use from a second address 84 seconds later",
+    "state": "likely",
+    "body": "The rows show the session being created with MFA and then used elsewhere. They do not show how the user was brought to the sign-in page.",
+    "steps": [
+      {
+        "time": "08:12:41",
+        "event": "Interactive sign-in from `203.0.113.44`, MFA passed. This account had not used the address in the 30 days before.",
+        "ref": [
+          "A7",
+          "A9"
+        ]
+      },
+      {
+        "time": "08:14:05",
+        "event": "The same session used from `198.51.100.23`, on a Linux browser.",
+        "ref": [
+          "A10"
+        ]
+      }
+    ],
+    "why_it_worked": "MFA was satisfied, so the session was valid wherever it was used. The 08:12 sign-in came from a browser with no registered device, and that did not stop it.",
+    "missing": "The message or page that led to the 08:12 sign-in. No mail-gateway or web-proxy log was read in this review."
+  },
+  "grounds": {
+    "title": "One of two statements in the ticket survives",
+    "intro": "Quoted from the AI-assist comment, then tested against the tenant's own data.",
+    "items": [
+      {
+        "claim": "The user signed in from an unfamiliar location.",
+        "finding": "True. In `AzureSigninLogs`, **198 of 216** sign-ins in 30 days come from `192.0.2.10`, which **64 users** share. `203.0.113.44` and `198.51.100.23` appear only on 28 September, and only for this user.",
+        "ref": [
+          "A7",
+          "A8"
+        ]
+      },
+      {
+        "claim": "The new inbox rule appears to be routine mailbox housekeeping.",
+        "finding": "Not supported. In `Office365`, the rule was made from `198.51.100.23`. It is named `.`, moves mail that mentions **invoice** or **payment** to RSS Feeds, and marks it read.",
+        "ref": [
+          "A11",
+          "A12"
+        ]
+      }
+    ]
+  },
+  "timeline": {
+    "title": "Nine minutes from the sign-in to the inbox rule",
+    "intro": "All times are UTC on 28 September, from the raw logs.",
+    "rows": [
+      {
+        "time": "08:12:41",
+        "actor": "Unknown address 203.0.113.44",
+        "event": "Signs in as the user, MFA passed",
+        "ref": [
+          "A9"
+        ]
+      },
+      {
+        "time": "08:14:05",
+        "actor": "Unknown address 198.51.100.23",
+        "event": "Uses the same session to reach Exchange Online",
+        "ref": [
+          "A10"
+        ]
+      },
+      {
+        "time": "08:21:37",
+        "actor": "Unknown address 198.51.100.23",
+        "event": "Creates the inbox rule `.`, which hides mail about invoices and payments",
+        "highlight": true,
+        "ref": [
+          "A11",
+          "A12"
+        ]
+      }
+    ]
+  },
+  "negatives": {
+    "items": [
+      {
+        "title": "No forwarding, delegation or app consent.",
+        "body": "Zero by this account in 30 days, against 14 `Set-Mailbox`, 8 `Add-MailboxPermission` and 6 consents by others on the tenant.",
+        "ref": [
+          "A11",
+          "A13"
+        ]
+      },
+      {
+        "title": "No mail sent from the unknown addresses.",
+        "body": "All 11 messages after the sign-in came from `192.0.2.10`. The same search finds 3,412 sends by 118 other senders.",
+        "ref": [
+          "A14"
+        ]
+      },
+      {
+        "title": "No new MFA method.",
+        "body": "Zero changes on this account after the sign-in, against 41 changes on 33 accounts in 30 days.",
+        "ref": [
+          "A15",
+          "A16"
+        ]
+      }
+    ]
+  },
+  "response": {
+    "todo_intro": "The session is still usable, so containment comes first.",
+    "done": [
+      {
+        "icon": "help",
+        "when": "2026-09-28",
+        "actor": "AI-assist",
+        "text": "Marked the ticket not actionable and described the rule as housekeeping."
+      },
+      {
+        "icon": "search",
+        "when": "2026-09-29",
+        "actor": "Tier 3 review",
+        "text": "Traced the session and read the inbox rule."
+      },
+      {
+        "state": "not_done",
+        "actor": "Containment",
+        "text": "The account is enabled, and its sessions were last revoked on 2026-08-30, before the incident."
+      }
+    ]
+  },
+  "recommendation": [
+    {
+      "kind": "contain",
+      "label": "Contain · today",
+      "text": "Revoke all sessions, then reset the password. A reset alone may leave the stolen session working."
+    },
+    {
+      "kind": "contain",
+      "label": "Clean up",
+      "text": "Delete the inbox rule named `.` and return the messages in RSS Feeds to the inbox."
+    },
+    {
+      "kind": "confirm",
+      "label": "Confirm · with the user",
+      "text": "Ask the user what they opened just before 08:12 UTC on 28 September. That would show how the session was taken."
+    },
+    {
+      "kind": "change",
+      "label": "Prevent",
+      "text": "Require a registered device for sign-ins to finance accounts. That would have stopped the 08:12 sign-in."
+    }
+  ],
+  "footer": {
+    "date": "2026-09-29",
+    "evidence": "behavior summaries (1 ticket, 6 other accounts), `AzureSigninLogs` (216 sign-ins), `Office365` (inbox rules, sends and MFA changes), the live account record. No Log Analytics workspace is connected. All findings: Contoso Ltd only."
+  },
+  "appendix": {
+    "entries": [
+      {
+        "id": "A1",
+        "action": "Ticket read",
+        "method": "behavior_summary_search",
+        "time": "2026-09-29T13:02:18Z",
+        "query": "{\n  \"searchStr\": \"id:\\\"username_adele.vance@contoso.com_20260928\\\"\",\n  \"rangeFrom\": 1788048000000,\n  \"rangeTo\": 1790686800000,\n  \"limit\": 1\n}",
+        "why": "Pull the ticket and the AI-assist comment.",
+        "result": "1 ticket: one rule (a new inbox rule), open, with one AI-assist comment.",
+        "status": "ok"
+      },
+      {
+        "id": "A2",
+        "action": "Workspace check",
+        "method": "azure_logs_list_tables",
+        "time": "2026-09-29T13:02:41Z",
+        "query": "{\n  \"filter\": \"signin\"\n}",
+        "why": "Is there a Log Analytics workspace to read as well as the datalake?",
+        "result": "No AzureLogAnalytics integration is configured, so the datalake is the only source.",
+        "status": "empty"
+      },
+      {
+        "id": "A3",
+        "action": "Subject history",
+        "method": "behavior_summary_search",
+        "time": "2026-09-29T13:03:06Z",
+        "query": "{\n  \"mustFilters\": [{\"field\": \"key\", \"terms\": [\"adele.vance@contoso.com\"]}, {\"field\": \"incident\", \"terms\": [\"true\"]}],\n  \"mustNotFilters\": [{\"field\": \"id\", \"terms\": [\"username_adele.vance@contoso.com_20260928\"]}],\n  \"rangeFrom\": 1788048000000,\n  \"rangeTo\": 1790686800000,\n  \"sortField\": \"to\",\n  \"sortOrder\": \"desc\",\n  \"limit\": 1,\n  \"facets\": [\"id\", \"behaviorRules\", \"status\", \"classification\"],\n  \"facetSize\": 50\n}",
+        "why": "Earlier tickets on this account in the last 30 days.",
+        "result": "0 earlier tickets.",
+        "status": "empty"
+      },
+      {
+        "id": "A4",
+        "action": "Account record",
+        "method": "get_azure_user_record",
+        "time": "2026-09-29T13:03:32Z",
+        "query": "{\n  \"username\": \"adele.vance@contoso.com\"\n}",
+        "why": "Who the subject is, and whether the account is contained.",
+        "result": "Member, no directory role, enabled. Sessions were last revoked on 2026-08-30, before the incident.",
+        "status": "ok",
+        "led_to": "The account is still enabled and its sessions were not revoked after the incident.",
+        "record": [
+          {
+            "userPrincipalName": "adele.vance@contoso.com",
+            "accountEnabled": true,
+            "signInSessionsValidFromDateTime": "2026-08-30T06:11:09Z",
+            "assignedRoles": []
+          }
+        ]
+      },
+      {
+        "id": "A5",
+        "action": "Base rate",
+        "method": "behavior_summary_search",
+        "time": "2026-09-29T13:04:10Z",
+        "query": "{\n  \"mustFilters\": [{\"field\": \"behaviorRules\", \"terms\": [\"O365_New_InboxRule\"]}],\n  \"mustNotFilters\": [{\"field\": \"id\", \"terms\": [\"username_adele.vance@contoso.com_20260928\"]}],\n  \"rangeFrom\": 1790082000000,\n  \"rangeTo\": 1790686800000,\n  \"limit\": 1,\n  \"facets\": [\"key\", \"dayIndex\", \"status\", \"classification\"],\n  \"facetSize\": 50\n}",
+        "why": "How many other accounts fired the same rule in the last 7 days.",
+        "result": "6 other accounts on 5 different days, no cluster.",
+        "status": "ok"
+      },
+      {
+        "id": "A6",
+        "action": "Log query",
+        "method": "kql_search",
+        "table": "AzureSigninLogs",
+        "time": "2026-09-29T13:05:02Z",
+        "bundled": "signin_summary",
+        "why": "Which addresses and devices are normal for this user.",
+        "result": "The call was dropped after 118 s while another scan was running. No rows came back.",
+        "status": "failed",
+        "query": "let UserEmail = tolower(\"adele.vance@contoso.com\");\nAzureSigninLogs\n| where TimeGenerated > ago(30d)\n| where tolower(UserPrincipalName) == UserEmail\n| extend City = tostring(LocationDetails.city), Country = tostring(LocationDetails.countryOrRegion),\n         OS = tostring(DeviceDetail.operatingSystem), Browser = tostring(DeviceDetail.browser),\n         DeviceName = tostring(DeviceDetail.displayName), Interactive = tostring(IsInteractive),\n         Failed = iff(tostring(ResultType) != \"0\", 1, 0)\n| summarize signins = dcount(CorrelationId), failures = sum(Failed), apps = dcount(AppDisplayName),\n    first = min(TimeGenerated), last = max(TimeGenerated)\n    by IPAddress = tostring(IPAddress), City, Country, OS, Browser, DeviceName, Interactive\n| order by signins desc\n| take 1000",
+        "replaced_by": "A7"
+      },
+      {
+        "id": "A7",
+        "action": "Log query",
+        "method": "kql_search",
+        "table": "AzureSigninLogs",
+        "time": "2026-09-29T13:08:21Z",
+        "bundled": "signin_summary",
+        "why": "The same query again, with nothing else running.",
+        "result": "216 sign-ins from 4 addresses: 198 from `192.0.2.10`, 15 from `192.0.2.77`, 2 from `198.51.100.23`, 1 from `203.0.113.44`.",
+        "status": "ok",
+        "query": "let UserEmail = tolower(\"adele.vance@contoso.com\");\nAzureSigninLogs\n| where TimeGenerated > ago(30d)\n| where tolower(UserPrincipalName) == UserEmail\n| extend City = tostring(LocationDetails.city), Country = tostring(LocationDetails.countryOrRegion),\n         OS = tostring(DeviceDetail.operatingSystem), Browser = tostring(DeviceDetail.browser),\n         DeviceName = tostring(DeviceDetail.displayName), Interactive = tostring(IsInteractive),\n         Failed = iff(tostring(ResultType) != \"0\", 1, 0)\n| summarize signins = dcount(CorrelationId), failures = sum(Failed), apps = dcount(AppDisplayName),\n    first = min(TimeGenerated), last = max(TimeGenerated)\n    by IPAddress = tostring(IPAddress), City, Country, OS, Browser, DeviceName, Interactive\n| order by signins desc\n| take 1000",
+        "led_to": "Two of the four addresses appear only on the day of the incident."
+      },
+      {
+        "id": "A8",
+        "action": "Log query",
+        "method": "kql_search",
+        "table": "AzureSigninLogs",
+        "time": "2026-09-29T13:09:47Z",
+        "bundled": "ip_census",
+        "why": "Are the four addresses shared by the tenant or used by one account?",
+        "result": "`192.0.2.10` has 64 users. Each of the other three has only this user.",
+        "status": "ok",
+        "query": "AzureSigninLogs\n| where TimeGenerated > ago(30d)\n| where IPAddress in (\"192.0.2.10\", \"192.0.2.77\", \"198.51.100.23\", \"203.0.113.44\")\n| summarize users = dcount(UserPrincipalName), events = count(),\n            firstSeen = min(TimeGenerated), lastSeen = max(TimeGenerated)\n    by IPAddress\n| order by events desc\n| take 1000",
+        "led_to": "Neither unknown address is used by anyone else on the tenant."
+      },
+      {
+        "id": "A9",
+        "action": "Log query",
+        "method": "kql_search",
+        "table": "AzureSigninLogs",
+        "time": "2026-09-29T13:11:15Z",
+        "bundled": "signin_detail",
+        "why": "The sign-ins around the new inbox rule, with device and MFA detail.",
+        "result": "9 sign-in shapes. The one from `203.0.113.44` is interactive, passed MFA, and has no registered device.",
+        "status": "ok",
+        "query": "let UserEmail = tolower(\"adele.vance@contoso.com\");\nAzureSigninLogs\n| where TimeGenerated between (datetime(\"2026-09-27T08:21:37Z\") .. datetime(\"2026-09-29T08:21:37Z\"))\n| where tolower(UserPrincipalName) == UserEmail\n| mv-expand ad = parse_json(tostring(AuthenticationDetails))\n| extend Method = iff(tostring(ad.authenticationMethod) == \"\", \"\",\n    strcat(tostring(ad.authenticationMethod), \": \", tostring(ad.authenticationStepResultDetail),\n           iff(tostring(ad.succeeded) == \"false\", \" (failed)\", \"\")))\n| summarize Methods = make_set(Method)\n    by TimeGenerated, IPAddress = tostring(IPAddress), City = tostring(LocationDetails.city),\n       State = tostring(LocationDetails.state), App = tostring(AppDisplayName),\n       Resource = tostring(ResourceDisplayName), Client = tostring(ClientAppUsed),\n       OS = tostring(DeviceDetail.operatingSystem), Browser = tostring(DeviceDetail.browser),\n       Device = tostring(DeviceDetail.displayName), TrustType = tostring(DeviceDetail.trustType),\n       Compliant = tostring(DeviceDetail.isCompliant), Managed = tostring(DeviceDetail.isManaged),\n       UserAgent = tostring(UserAgent), Interactive = tostring(IsInteractive),\n       AuthRequirement = tostring(AuthenticationRequirement), CA = tostring(ConditionalAccessStatus),\n       Result = tostring(ResultType), FailureReason = tostring(Status.failureReason),\n       Risk = tostring(RiskLevelDuringSignIn), SessionId = tostring(SessionId),\n       CorrelationId = tostring(CorrelationId)\n| extend Methods = tostring(Methods)\n| summarize signins = dcount(CorrelationId), first = min(TimeGenerated), last = max(TimeGenerated),\n    sessions = dcount(SessionId)\n    by IPAddress, City, State, App, Resource, Client, OS, Browser, Device, TrustType, Compliant,\n       Managed, UserAgent, Interactive, AuthRequirement, CA, Result, FailureReason, Risk, Methods\n| top 1000 by last desc\n| order by first asc",
+        "led_to": "The 08:12:41 sign-in passed MFA from an address this account had not used in the 30 days before.",
+        "record": [
+          {
+            "IPAddress": "203.0.113.44",
+            "App": "OfficeHome",
+            "OS": "Windows10",
+            "Browser": "Chrome 139.0.0",
+            "Device": "",
+            "TrustType": "",
+            "Interactive": "true",
+            "AuthRequirement": "multiFactorAuthentication",
+            "Result": "0",
+            "Methods": "[\"Password: Correct password\",\"Mobile app notification: MFA completed in Azure AD\"]",
+            "signins": 1,
+            "first": "2026-09-28T08:12:41Z"
+          }
+        ]
+      },
+      {
+        "id": "A10",
+        "action": "Log query",
+        "method": "kql_search",
+        "table": "AzureSigninLogs",
+        "time": "2026-09-29T13:12:58Z",
+        "why": "Do the two unknown addresses share a session?",
+        "result": "3 rows, one `SessionId`: created from `203.0.113.44`, then used twice from `198.51.100.23`.",
+        "status": "ok",
+        "query": "AzureSigninLogs\n| where TimeGenerated between (datetime(\"2026-09-28T08:00:00Z\") .. datetime(\"2026-09-28T09:00:00Z\"))\n| where tolower(UserPrincipalName) == \"adele.vance@contoso.com\"\n| where IPAddress in (\"203.0.113.44\", \"198.51.100.23\")\n| project TimeGenerated, IPAddress, SessionId = tostring(SessionId), Interactive = tostring(IsInteractive),\n    App = tostring(AppDisplayName), Result = tostring(ResultType), UserAgent = tostring(UserAgent),\n    CorrelationId = tostring(CorrelationId)\n| summarize dups = count() by TimeGenerated, IPAddress, SessionId, Interactive, App, Result, UserAgent, CorrelationId\n| order by TimeGenerated asc\n| take 1000",
+        "led_to": "The session created at 08:12:41 was in use from a second address 84 seconds later.",
+        "record": [
+          {
+            "TimeGenerated": "2026-09-28T08:12:41Z",
+            "IPAddress": "203.0.113.44",
+            "SessionId": "00000000-0000-4000-8000-0000000000a1",
+            "Interactive": "true",
+            "App": "OfficeHome",
+            "UserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36",
+            "CorrelationId": "00000000-0000-4000-8000-0000000000c1"
+          },
+          {
+            "TimeGenerated": "2026-09-28T08:14:05Z",
+            "IPAddress": "198.51.100.23",
+            "SessionId": "00000000-0000-4000-8000-0000000000a1",
+            "Interactive": "false",
+            "App": "Office 365 Exchange Online",
+            "UserAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
+            "CorrelationId": "00000000-0000-4000-8000-0000000000c2"
+          },
+          {
+            "TimeGenerated": "2026-09-28T08:20:58Z",
+            "IPAddress": "198.51.100.23",
+            "SessionId": "00000000-0000-4000-8000-0000000000a1",
+            "Interactive": "false",
+            "App": "Office 365 Exchange Online",
+            "UserAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
+            "CorrelationId": "00000000-0000-4000-8000-0000000000c3"
+          }
+        ]
+      },
+      {
+        "id": "A11",
+        "action": "Log query",
+        "method": "kql_search",
+        "table": "Office365",
+        "time": "2026-09-29T13:15:40Z",
+        "bundled": "bec_sweep",
+        "why": "What was done in the mailbox and the directory after the sign-in.",
+        "result": "3 rows: 1 `New-InboxRule`, and 2 `Update user` by directory sync. No forwarding, delegation or consent.",
+        "status": "ok",
+        "query": "Office365\n| where timestamp > ago(30d)\n| where Operation has_any (\"New-InboxRule\", \"Set-InboxRule\", \"UpdateInboxRules\",\n    \"Set-Mailbox\", \"Add-MailboxPermission\", \"Add-RecipientPermission\",\n    \"Add-MailboxFolderPermission\", \"AddFolderPermissions\",\n    \"ModifyFolderPermissions\", \"RemoveFolderPermissions\", \"Consent to application\",\n    \"Add service principal\", \"Add app role assignment grant to user\",\n    \"Add delegated permission grant\", \"Add OAuth2PermissionGrant\",\n    \"New-TransportRule\", \"Set-TransportRule\", \"Update user\")\n| where tolower(UserId) == \"adele.vance@contoso.com\" or tostring(ObjectId) contains \"adele.vance@contoso.com\"\n| project timestamp, Operation, Workload, UserId, ObjectId, ClientIP,\n    ResultStatus, ModifiedProperties\n| extend Operation = tostring(Operation), Workload = tostring(Workload),\n    UserId = tostring(UserId), ObjectId = tostring(ObjectId),\n    ClientIP = tostring(ClientIP), ResultStatus = tostring(ResultStatus),\n    ModifiedProperties = tostring(ModifiedProperties)\n| summarize dups = count() by timestamp, Operation, Workload, UserId, ObjectId,\n    ClientIP, ResultStatus, ModifiedProperties\n| order by timestamp desc\n| take 1000",
+        "led_to": "An inbox rule was made from the second address, seven minutes after the session moved there.",
+        "record": [
+          {
+            "timestamp": "2026-09-28T08:21:37Z",
+            "Operation": "New-InboxRule",
+            "Workload": "Exchange",
+            "UserId": "adele.vance@contoso.com",
+            "ClientIP": "198.51.100.23",
+            "ResultStatus": "True",
+            "dups": 3
+          }
+        ]
+      },
+      {
+        "id": "A12",
+        "action": "Log query",
+        "method": "kql_search",
+        "table": "Office365",
+        "time": "2026-09-29T13:16:52Z",
+        "query": "Office365\n| where timestamp between (datetime(\"2026-09-28T08:00:00Z\") .. datetime(\"2026-09-28T09:00:00Z\"))\n| where tolower(UserId) == \"adele.vance@contoso.com\" and Operation == \"New-InboxRule\"\n| project timestamp, ClientIP, Parameters = tostring(Parameters)\n| summarize dups = count() by timestamp, ClientIP, Parameters\n| take 1000",
+        "why": "What does the new inbox rule do?",
+        "result": "1 row: a rule named `.` that moves mail about invoices or payments to RSS Feeds and marks it read.",
+        "status": "ok",
+        "led_to": "The rule hides mail about invoices and payments from the user.",
+        "record": [
+          {
+            "timestamp": "2026-09-28T08:21:37Z",
+            "ClientIP": "198.51.100.23",
+            "Parameters": "Name=.; SubjectOrBodyContainsWords=invoice;payment; MoveToFolder=RSS Feeds; MarkAsRead=True",
+            "dups": 3
+          }
+        ]
+      },
+      {
+        "id": "A13",
+        "action": "Control query",
+        "method": "kql_search",
+        "table": "Office365",
+        "time": "2026-09-29T13:18:33Z",
+        "query": "Office365\n| where timestamp > ago(30d)\n| where Operation in (\"New-InboxRule\", \"Set-Mailbox\", \"Add-MailboxPermission\", \"Consent to application.\")\n| where tolower(UserId) != \"adele.vance@contoso.com\"\n| summarize events = count(), users = dcount(UserId) by Operation\n| order by events desc\n| take 1000",
+        "why": "Control for A11: does the tenant log these operations at all?",
+        "result": "4 rows: 27 `New-InboxRule`, 14 `Set-Mailbox`, 8 `Add-MailboxPermission`, 6 `Consent to application.`",
+        "status": "ok",
+        "led_to": "The zeros for forwarding, delegation and consent are real: the tenant logs all three."
+      },
+      {
+        "id": "A14",
+        "action": "Log query",
+        "method": "kql_search",
+        "table": "Office365",
+        "time": "2026-09-29T13:20:09Z",
+        "bundled": "send_audit_ctl",
+        "why": "Was mail sent from the unknown addresses, and are sends logged on this tenant?",
+        "result": "The subject sent 11 messages, all from `192.0.2.10`. Control: 3,412 sends by 118 other senders.",
+        "status": "ok",
+        "query": "Office365\n| where timestamp between (datetime(\"2026-09-28T08:12:41Z\") .. datetime(\"2026-09-29T13:00:00Z\"))\n| where Operation in (\"Send\", \"SendAs\", \"SendOnBehalf\")\n| extend u = tolower(tostring(UserId)), owner = tolower(tostring(MailboxOwnerUPN))\n| extend isSubject = u == \"adele.vance@contoso.com\" or owner == \"adele.vance@contoso.com\"\n| extend client = iff(isSubject, tostring(ClientInfoString), \"\"),\n         ip = iff(isSubject, tostring(ClientIP), \"\")\n| summarize events = count(), senders = dcount(u), first = min(timestamp),\n    last = max(timestamp) by Operation, isSubject, client, ip\n| order by isSubject desc, events desc\n| take 1000",
+        "led_to": "No mail was sent from the unknown addresses up to the review."
+      },
+      {
+        "id": "A15",
+        "action": "Log query",
+        "method": "kql_search",
+        "table": "Office365",
+        "time": "2026-09-29T13:21:55Z",
+        "bundled": "auth_method_changes",
+        "why": "Was an MFA method added after the sign-in?",
+        "result": "0 rows.",
+        "status": "empty",
+        "query": "Office365\n| where timestamp between (unixtime_milliseconds_todatetime(1790583161000) .. unixtime_milliseconds_todatetime(1790686800000))\n| where Workload == \"AzureActiveDirectory\" and Operation == \"Update user.\"\n| where tostring(ObjectId) contains \"adele.vance@contoso.com\"\n| project timestamp, Operation, UserId, ObjectId, ModifiedProperties\n| extend Operation = tostring(Operation), UserId = tostring(UserId),\n    ObjectId = tostring(ObjectId), ModifiedProperties = tostring(ModifiedProperties)\n| summarize dups = count() by timestamp, Operation, UserId, ObjectId,\n    ModifiedProperties\n| top 1000 by timestamp desc\n| order by timestamp asc",
+        "led_to": "No MFA method was added between the sign-in and the review."
+      },
+      {
+        "id": "A16",
+        "action": "Control query",
+        "method": "kql_search",
+        "table": "Office365",
+        "time": "2026-09-29T13:23:12Z",
+        "query": "Office365\n| where timestamp > ago(30d)\n| where Workload == \"AzureActiveDirectory\" and Operation == \"Update user.\"\n| where tostring(ModifiedProperties) contains \"StrongAuthentication\"\n| summarize events = count(), targets = dcount(tostring(ObjectId))\n| take 1000",
+        "why": "Control for A15: are MFA method changes logged on this tenant?",
+        "result": "41 changes on 33 accounts in 30 days.",
+        "status": "ok",
+        "led_to": "The zero in A15 is real: method changes are logged."
+      }
+    ]
+  }
+}

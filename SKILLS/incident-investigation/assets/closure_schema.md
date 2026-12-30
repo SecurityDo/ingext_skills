@@ -5,6 +5,7 @@ closure report. Worked examples in `assets/examples/`:
 
 - `sendas_admin_closure.json`: a multi-day admin incident. It uses `base_rate`.
 - `credential_policy_closure.json`: a single-event incident. It uses `timeline`.
+- `session_takeover_appendix_closure.json`: a confirmed account takeover. It uses `entry`, `timeline` and `appendix`.
 
 Inline markup in any text field: `**bold**`, `*italic*`, `` `code` ``. Everything else
 is escaped.
@@ -33,8 +34,27 @@ is escaped.
 | `callouts[]` | – | `{title, body}` | Standalone callouts rendered before the Recommendation section. |
 | `response` | – | `{intro?, todo_intro?, done[{when?, actor?, text, state?, icon?}]}` | The **Response** section: with the `recommendation` bullets first, under "Recommended actions", then what has already been done. Rows: `when` is a date or time, `actor` is who or what ("Helpdesk", "Analyst", "Tier 3 review", "Containment"), `text` is what happened. `state` is `done` (default), `not_done` (a control that was **not applied**; shows "Not done" in place of the date) or `not_checked` (the run could not read it; shows "Not checked"). `icon` is one of `lock`, `sun`, `check`, `help`, `search`, `mail`, `sliders`, `info`, `eye`, `alert`, `x`, `arrow`; the default follows the state. Without `response` (or with no `done` rows) the section is just "Recommendation". `todo_intro` is one line under "Still to do". |
 | `recommendation` | ✓ | string, string[] or `[{text, label?, kind?, main?}]` | Shown as **icon bullets, the main text of each in bold**. Write one bullet per action, the most important first. `text` is the bullet; its first sentence is highlighted unless you mark your own with `**…**` or give `main`. `kind` picks the icon and colour: `close` (check, green), `contain` (lock, red), `confirm` (envelope, blue), `change` (sun, amber), `tune` (sliders, amber), `monitor` (eye), `info`; without it the kind is read from the wording. `label` is a short mono-caps tag above the bullet ("Close · benign", "If the answer is no · contain", "Tuning · for the rule maintainer"). Keep gaps found along the way (collection or ingestion problems) in their own bullet, separate from the verdict. |
+| `ref` on `timeline.rows[]`, `entry.steps[]`, `grounds.items[]`, `negatives.items[]` | – | string[] | Only with an `appendix`: the IDs of the log entries behind the row (`["A6", "A13"]`), shown under it as "Appendix: A6, A13". An ID that isn't in the appendix stops the render. A timeline row or entry step without a `ref` is a warning. |
+| `appendix` | – | `{title?, intro?, entries[]}` | The query log, on its own page after Evidence. `scripts/call_log.py merge` writes `entries` from the log, so don't write them by hand. `intro` is a string or a list of paragraphs. The renderer counts the calls per method itself. `render_closure.py --no-appendix` leaves out the block and every `ref`. |
 | `footer.date` | ✓ | string | The review date. |
 | `footer.evidence` | ✓ | string | Every index or API consulted, each with its row or hit count, ending with the data-boundary line "All findings: <tenant display name> only." |
+
+## Appendix entries
+
+One per call, in the order they were logged. `references/query_log.md` says how to log them.
+
+| Field | Req | Rule |
+|---|---|---|
+| `id` | ✓ | `A1`, `A2` ... Never reused or renumbered. |
+| `time` | ✓ | UTC, `2026-09-29T13:05:02Z`. Empty only on a `backfilled` entry whose time isn't known. |
+| `action`, `method`, `why`, `result` | ✓ | Plain words; the tool's own name without a connector; the question; one line with counts. |
+| `table` | – | The table or index. |
+| `query` | ✓ | The exact KQL, or the tool's arguments without `account`. When there is none to show, `query_note` says why. |
+| `status` | ✓ | `ok`, `empty` or `failed`. `empty` shows "no rows", `failed` shows "failed". |
+| `replaced_by` | – | The ID of the call that retried or corrected this one. |
+| `led_to` | – | What the call showed that the report uses. An entry with it, or one a `ref` points to, is tagged "used in report". |
+| `record` | – | A list of objects: the data rows behind `led_to`, copied from the result and cut to the fields that matter. |
+| `bundled`, `backfilled` | – | The bundled query's file name; `true` when the entry was written down after the run. |
 
 ## Section titles are findings, not labels
 

@@ -20,7 +20,9 @@ Layout (fixed order; optional blocks are skipped when absent):
     base_rate         (optional — peer census table, within this one account)
     negatives         (what did NOT happen, each against a control)
     callouts          (optional — one per red herring the ticket raised)
-    evidence · footer (review date)
+    evidence
+    appendix          (optional — the query log, on its own page; scripts/call_log.py builds it; --no-appendix leaves it out)
+    footer (review date)
 
 Inline markup allowed in any text field: **bold**, *italic*, `code`. Everything else
 is HTML-escaped, so tenant data can be pasted in safely.
@@ -49,6 +51,7 @@ def _find_brand_kit():
 
 sys.path.insert(0, _find_brand_kit())
 import fluency_brand as fb  # Fluency report brand kit, from the fluency-report skill
+import call_log             # the query log behind the optional appendix (next to this script)
 
 # outcome / disposition -> (label, callout kind). good = blue, watch = amber, act = red.
 VERDICTS = {
@@ -217,7 +220,7 @@ def render_entry(e):
     steps = ""
     if e.get("steps"):
         items = "".join(f'<li><time>{md(r.get("time", ""))}</time><span class="dot"></span>'
-                        f'<div class="tl-body"><p>{md(r["event"])}</p></div></li>' for r in e["steps"])
+                        f'<div class="tl-body"><p>{md(r["event"])}</p>{appendix_ref(r)}</div></li>' for r in e["steps"])
         steps = f'<ol class="tl">{items}</ol>'
     why = callout({"title": "Why it worked", "body": e["why_it_worked"]}, "Control gap", "watch") if e.get("why_it_worked") else ""
     missing = callout({"title": "What would settle it", "body": e["missing"]}, "Gap", "watch") if e.get("missing") else ""
@@ -227,7 +230,7 @@ def render_entry(e):
 def render_grounds(g):
     items = "".join(
         f'<li><span class="gn">{i}</span><div><blockquote>&ldquo;{md(x["claim"])}&rdquo;</blockquote>'
-        f'{paras(x["finding"])}</div></li>'
+        f'{paras(x["finding"])}{appendix_ref(x)}</div></li>'
         for i, x in enumerate(g["items"], 1))
     return (g.get("title", f"{len(g['items'])} grounds for escalation, tested"),
             f'<ol class="grounds">{items}</ol>', g.get("intro"))
@@ -239,7 +242,7 @@ def render_timeline(t):
     items = "".join(
         f'<li class="{"hl" if r.get("highlight") else ""}"><time>{md(r["time"])}</time><span class="dot"></span>'
         f'<div class="tl-body"><p class="tl-actor">{md(r["actor"])}{" " + fb.tag("rule fired", "red") if r.get("highlight") else ""}</p>'
-        f'<p>{md(r["event"])}</p></div></li>'
+        f'<p>{md(r["event"])}</p>{appendix_ref(r)}</div></li>'
         for r in t["rows"])
     extra = callout(t["callout"], "Read") if t.get("callout") else ""
     return t["title"], f'<ol class="tl">{items}</ol>{extra}', t.get("intro")
@@ -254,12 +257,119 @@ def render_base_rate(b):
 
 
 def render_negatives(n):
-    items = "".join(f'<li>{icon("check")}<strong>{md(x["title"])}</strong> {md(x.get("body", ""))}</li>' for x in n["items"])
+    items = "".join(f'<li>{icon("check")}<strong>{md(x["title"])}</strong> {md(x.get("body", ""))}{appendix_ref(x)}</li>' for x in n["items"])
     extra = "".join(callout(c, "Red herring", "watch") for c in n.get("callouts", []))
     intro = n.get("intro", "Each negative below was run against a control proving the query finds these "
                            "operations elsewhere on the tenant — a zero from a broken query looks identical "
                            "to a real one.")
     return n.get("title", "What did not happen"), f'<ul class="checks">{items}</ul>{extra}', intro
+
+
+def entry_link(i):
+    return f'<a href="#appendix-{html.escape(i.lower())}">{html.escape(i)}</a>'
+
+
+def appendix_ref(row):
+    """The small "Appendix: A6, A13" note under a row that names the calls behind it (`ref`)."""
+    ids = call_log.ref_list(row.get("ref"))
+    return f'<p class="ax-ref">Appendix: {", ".join(entry_link(i) for i in ids)}</p>' if ids else ""
+
+
+WHOLE = re.compile(r"[^\s<>]*?\d{4}-\d\d-\d\d[ T]\d\d:\d\d[^\s<>]*|[^\s<>]*-[^\s<>]*")
+
+
+def whole(s):
+    """Keep IDs and timestamps on one line: a browser otherwise breaks them at the hyphens. `s` is escaped HTML
+    without attributes. Something too long for a line is left to wrap."""
+    return WHOLE.sub(lambda m: f'<span class="nb">{m.group(0)}</span>' if 4 < len(m.group(0)) < 90 else m.group(0), s)
+
+
+def record_field(k, v):
+    text = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+    body = f'<i>{html.escape(str(k))}</i>={html.escape(text)}'
+    return f'<span class="nb">{body}</span>' if len(str(k)) + len(text) < 90 else whole(body)
+
+
+def render_appendix(c):
+    """The query log: calls per method, then one entry per call with its purpose, the exact query, what came back,
+    what it led to and the data rows behind that."""
+    a = c["appendix"]
+    entries = sorted(a["entries"], key=lambda e: int(e["id"][1:]))
+    used = {e["id"] for e in entries if e.get("led_to")}
+    used.update(i for _, row, _ in call_log.refs(c) for i in call_log.ref_list(row.get("ref")))
+    late = sum(1 for e in entries if e.get("backfilled"))
+    intro = a.get("intro") or ("The searches and lookups run on this account for this review, in the order they were run, each with "
+                               "the exact query, what came back and what it led to.")
+    if late:
+        intro = [*(intro if isinstance(intro, list) else [intro]),
+                 f"{'All' if late == len(entries) else late} of the {len(entries)} entries were written down after the run, from the calls themselves."]
+    count = lambda es: [str(len(es)), str(sum(e["status"] == "empty" for e in es)), str(sum(e["status"] == "failed" for e in es)),
+                        str(sum(e["id"] in used for e in es))]
+    methods = {}
+    for e in entries:
+        methods.setdefault(e["method"], []).append(e)
+    rows = [[f"<code>{html.escape(m)}</code>", *count(es)] for m, es in sorted(methods.items(), key=lambda x: (-len(x[1]), x[0]))]
+    table = fb.table(["Method", "Calls", "No rows", "Failed", "Used in report"], rows + [["Total", *count(entries)]],
+                     widths=["40%", "15%", "15%", "15%", "15%"], num_cols=(1, 2, 3, 4), raw_cols=(0,), total_last=True)
+    out = []
+    for e in entries:
+        tags = ((fb.tag("used in report", "blue") if e["id"] in used else "") + (fb.tag("failed", "amber") if e["status"] == "failed" else "")
+                + (fb.tag("no rows", "gray") if e["status"] == "empty" else ""))
+        source = f' · <code>{html.escape(e["table"])}</code>' if e.get("table") else ""
+        when = (e.get("time") or "").replace("T", " ") or "time not recorded"
+        line = lambda k, v, cls="": f'<div class="ax-r{cls}"><span class="ax-k">{k}</span>{v}</div>'
+        query = ((f'<pre>{whole(html.escape(e["query"]))}</pre>' if e.get("query") else "")
+                 + (f'<p><em>{whole(md(e["query_note"]))}</em></p>' if e.get("query_note") else ""))
+        result = whole(md(e["result"])) + (f' Replaced by {entry_link(e["replaced_by"])}.' if e.get("replaced_by") else "")
+        top = (f'<div class="ax-h"><b>{html.escape(e["id"])}</b><span>{html.escape(e["action"])} · <code>{html.escape(e["method"])}</code>'
+               f'{source}{tags}</span><time>{html.escape(when)}</time></div>'
+               + line("Why", f'<p>{whole(md(e["why"]))}</p>') + line("Query", query) + line("Result", f"<p>{result}</p>")
+               + (line("Led to", f'<p class="led">{whole(md(e["led_to"]))}</p>') if e.get("led_to") else ""))
+        record = "".join("<p>" + "  ".join(record_field(k, v) for k, v in r.items()) + "</p>" for r in e.get("record") or [])
+        out.append(f'<div class="ax" id="appendix-{html.escape(e["id"].lower())}"><div class="ax-top">{top}</div>'
+                   + (line("Record", f'<div class="rec">{record}</div>', " ax-rec") if record else "") + "</div>")
+    lead = "".join(f'<p class="intro">{md(p)}</p>' for p in (intro if isinstance(intro, list) else [intro]))
+    return ('<div class="appendix">' + fb.section("Appendix", plain(a.get("title") or "Queries and lookups run for this review"),
+                                                  lead + table + "".join(out)) + "</div>")
+
+
+def without_appendix(c):
+    """The closure for a reader who does not get the query log: no appendix and no pointers to it."""
+    c = json.loads(json.dumps(c))
+    ids = {str(e.get("id")) for e in (c.pop("appendix", None) or {}).get("entries", [])}
+    for _, row, _ in call_log.refs(c):
+        row.pop("ref", None)
+    text = json.dumps(c, ensure_ascii=False)
+    left = sorted(ids & set(re.findall(r"\bA\d+\b", text)), key=lambda i: int(i[1:])) + re.findall(r"\bappendix\b", text, re.I)[:1]
+    if left:
+        print(f"warning: the text still mentions {', '.join(left)}, which this copy does not have", file=sys.stderr)
+    return c
+
+
+# Only in the page when there is an appendix: a report without one does not change.
+APPENDIX_CSS = """
+/* Appendix: the query log */
+.ax-ref{font:500 9.5px/1.5 var(--mono)!important;color:var(--t2)}
+.appendix{break-before:page;page-break-before:always}
+.appendix h2 .n::before{content:none}
+.ax{border-top:1px solid var(--rule);padding:6px 0 7px}
+.ax-h{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:0 8px;align-items:baseline;font-size:12.5px;color:var(--ink)}
+.ax-h b{font:600 12px/1.4 var(--mono)}.ax-h time{font:500 10.5px/1.4 var(--mono);color:var(--t2);white-space:nowrap}
+.ax-h code{font:500 11.5px/1.4 var(--mono)}.ax-h .tag{margin-left:7px}
+.ax-r{position:relative;margin:2px 0 0 42px;padding-left:54px}
+.ax-k{position:absolute;left:0;top:0;font:500 8.5px/2.1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--t2)}
+.ax-r>p{margin:0;font-size:12px;line-height:1.45}.ax-r>p.led{color:var(--ink);font-weight:600}
+.ax .nb{white-space:nowrap}
+.ax pre{margin:1px 0 2px;padding:5px 8px;background:var(--callout);font:400 11px/1.45 var(--mono);color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere}
+.ax .rec{border-left:2px solid var(--blue);padding:1px 0 1px 8px;margin:2px 0}
+.ax .rec p{margin:0 0 3px;padding-left:12px;text-indent:-12px;font:400 11px/1.45 var(--mono);color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere}
+.ax .rec i{font-style:normal;color:var(--t2)}
+@media screen and (max-width:700px){.ax-h{grid-template-columns:34px minmax(0,1fr)}.ax-h time{grid-column:2}.ax-r{margin-left:0;padding-left:0}.ax-k{position:static;display:block}.ax .nb{white-space:normal}}
+@media print{
+.ax-h{font-size:11.5px;break-after:avoid;page-break-after:avoid}.ax-h code{font-size:10.5px}.ax-h time{font-size:10px}.ax-r>p{font-size:11px}
+.ax pre,.ax .rec p{font-size:8.6px;line-height:1.38}
+.ax-top,.ax .rec p{break-inside:avoid;page-break-inside:avoid}.ax-rec{break-before:avoid;page-break-before:avoid}}
+"""
 
 
 EXTRA_CSS = """
@@ -507,7 +617,7 @@ def render(c):
     tenant, subject = meta_value(c, "tenant"), meta_value(c, "subject")
     chrome = " · ".join(x for x in ["Confidential", tenant, doc] + ([] if closed else ["Open"]) if x)
     foot_left = " · ".join(x for x in [f"Fluency {doc}", subject, tenant] if x)
-    return fb.page(
+    out = fb.page(
         title=plain(c["title"]),
         eyebrow=plain(c.get("eyebrow") or f"{doc.replace('Incident ', 'Incident ').lower().capitalize()} · Tier 3 review"),
         subtitle=plain(c["lede"]),
@@ -516,8 +626,14 @@ def render(c):
         method=f'<p>{md(f.get("label", "Tier 3 review"))} · {md(f["date"])}</p><p>Evidence: {md(f["evidence"])}</p>',
         footer_left=foot_left,
         data_date=plain(f["date"]),
-        extra_css=EXTRA_CSS + DARK_CSS,
+        extra_css=EXTRA_CSS + (APPENDIX_CSS if c.get("appendix") else "") + DARK_CSS,
     ).replace("<h2>Methodology</h2>", "<h2>Evidence</h2>", 1)
+    if c.get("appendix"):  # after the Evidence block, before the closing footer line, which the kit always writes last
+        head, footer, tail = out.rpartition('<div class="footer">')
+        if not footer:
+            sys.exit("cannot place the appendix: the brand kit's footer markup has changed")
+        out = head + render_appendix(c) + footer + tail
+    return out
 
 
 REQUIRED = ["title", "lede", "verdict", "meta", "grounds", "negatives", "recommendation", "footer"]
@@ -528,8 +644,11 @@ def main():
     ap.add_argument("closure_json")
     ap.add_argument("-o", "--out", default="-")
     ap.add_argument("--logo", help=argparse.SUPPRESS)  # retired: the monochrome brand has no replaceable logo
+    ap.add_argument("--no-appendix", action="store_true", help="leave out the appendix and the notes that point to it (the customer copy)")
     a = ap.parse_args()
     c = json.load(open(a.closure_json))
+    if a.no_appendix:
+        c = without_appendix(c)
     if a.logo or c.get("logo"):
         print("note: the Fluency monochrome brand is fixed; --logo / \"logo\" is ignored", file=sys.stderr)
     if c.get("score_table"):
@@ -545,6 +664,11 @@ def main():
     sev = c["verdict"].get("severity")
     if sev and str(sev).lower() not in SEVERITIES:
         sys.exit(f"verdict.severity must be one of {', '.join(SEVERITIES)}")
+    if c.get("appendix"):
+        block = c["appendix"]
+        call_log.report(*call_log.problems(block.get("entries") if isinstance(block, dict) else None, c), stop="report not written")
+    elif any(row.get("ref") for _, row, _ in call_log.refs(c)):
+        sys.exit("rows carry a ref but there is no appendix: run call_log.py merge, or pass --no-appendix")
     out = render(c)
     (sys.stdout.write(out) if a.out == "-" else open(a.out, "w").write(out))
 

@@ -218,7 +218,7 @@ in both source and archives; it does not check that their full file contents mat
 | [proofpoint-investigation](#proofpoint-investigation) | 1.0.0 | [Source](./SKILLS/proofpoint-investigation) | [Download](./cowork/proofpoint-investigation.skill) | Investigate one Proofpoint email: sender, direction, delivery, threat, clicks and blast radius from the event rows |
 | [office-user-investigation](#office-user-investigation) | 1.0.4 | [Source](./SKILLS/office-user-investigation) | [Download](./cowork/office-user-investigation.skill) | Investigate an M365 mailbox user (KQL + GeoIP) |
 | [o365-activity-report](#o365-activity-report) | 1.0.2 | [Source](./reports/o365-activity-report) | [Download](./cowork/o365-activity-report.skill) | Account-wide O365/Exchange activity report (KQL: timechart + tables) |
-| [incident-investigation](#incident-investigation) | 1.6.9 | [Source](./SKILLS/incident-investigation) | [Download](./cowork/incident-investigation.skill) | Triage an escalated behavior incident / AI-assist ticket to a verdict |
+| [incident-investigation](#incident-investigation) | 1.7.0 | [Source](./SKILLS/incident-investigation) | [Download](./cowork/incident-investigation.skill) | Triage an escalated behavior incident / AI-assist ticket to a verdict |
 | [ingext-get-profile](#ingext-get-profile) | 1.0.1 | [Source](./SKILLS/ingext-get-profile) | [Download](./cowork/ingext-get-profile.skill) | Resolve a user, group or device to its profile: admin, roles, MFA, status; OS, last user, join state, EDR health |
 | [ingext-log-analytics-evidence](#ingext-log-analytics-evidence) | 1.0.0 | [Source](./SKILLS/ingext-log-analytics-evidence) | [Download](./cowork/ingext-log-analytics-evidence.skill) | The incident checks that read a customer's own Log Analytics workspace (few accounts have one): sessions, Graph, containment, endpoint triggers, Azure changes |
 | [add-connector](#add-connector) | 1.0.0 | [Source](./SKILLS/add-connector) | [Download](./cowork/add-connector.skill) | Install a new application connector |
@@ -794,6 +794,11 @@ mail bombing, outside "IT" contacts on Teams and the intrusion that follows. The
 attacker works through the employee's own computer during a call, so clean sign-ins clear
 nothing and the verdict rests on whether the employee engaged and what ran on the device.
 
+Ask for it "with an appendix" and the HTML report ends with the query log: every search and
+lookup of the run, its exact query, what came back and what it led to, with links from the
+timeline to the calls behind each row. The log is kept while the investigation runs. It is off by
+default, and `--no-appendix` renders the customer copy from the same file.
+
 Depends on **ingext-get-profile** for step 1 (what the subject and every target IS), and,
 on the few accounts with an AzureLogAnalytics integration, on
 **ingext-log-analytics-evidence** for the checks that read the customer's workspace.
@@ -806,6 +811,7 @@ the suppression the base-rate check calls for, use **eventwatch-rule**.
 - "get the behavior summary for <user> and tell me if it's real"
 - "why did <user> score 3600?"
 - "should we escalate this alert?"
+- "investigate this ticket and give me the report with an appendix of every query"
 
 ### ingext-get-profile
 
