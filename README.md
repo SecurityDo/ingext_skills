@@ -15,7 +15,7 @@ datalake, running a report, investigating a user, checking site health, and more
 - Change history is in [`release_notes/`](./release_notes).
 
 Each skill is versioned independently in its `SKILL.md` frontmatter. The inventory below
-lists all **57 skills** across `SKILLS/` and `reports/`, with the version, source and
+lists all **58 skills** across `SKILLS/` and `reports/`, with the version, source and
 matching downloadable package. Packages are ZIP archives with a `.skill` extension.
 
 ## Installation
@@ -190,6 +190,7 @@ in both source and archives; it does not check that their full file contents mat
 | Skill | Version | Source | Package | What it does |
 | --- | --- | --- | --- | --- |
 | [customer-onboarding](#customer-onboarding) | 1.0.0 | [Source](./SKILLS/customer-onboarding) | [Download](./cowork/customer-onboarding.skill) | Front door for a new customer: menu of applications → route to the right setup skill → verify ingestion |
+| [fluency-ui-helper](#fluency-ui-helper) | 0.6.3 | [Source](./SKILLS/fluency-ui-helper) | [Download](./cowork/fluency-ui-helper.skill) | Find the right page in the Fluency 9 portal, get a direct link, and open it in a connected browser. Version = the UI version it describes |
 | [ingext-kql](#ingext-kql) | 1.1.12 | [Source](./SKILLS/ingext-kql) | [Download](./cowork/ingext-kql.skill) | Generate a validated KQL query over the datalake |
 | [ingext-promql](#ingext-promql) | 1.0.4 | [Source](./SKILLS/ingext-promql) | [Download](./cowork/ingext-promql.skill) | Generate / run PromQL for platform metrics |
 | [azure-log-analytics-search](#azure-log-analytics-search) | 1.0.0 | [Source](./SKILLS/azure-log-analytics-search) | [Download](./cowork/azure-log-analytics-search.skill) | Search the customer's own Azure Log Analytics / Sentinel workspace live with KQL |
@@ -273,6 +274,25 @@ directly.
 - "onboard a new customer"
 - "what can we connect to Ingext?"
 - "we have CloudTrail, Office 365, and a FortiGate to bring in"
+
+---
+
+### fluency-ui-helper
+
+A guide to the Fluency 9 web portal: which page does what, how to get there, and a direct link,
+including links to one ticket, CVE, rule or report. It covers the account portal, the Admin console
+and the provider's Manager console. With a browser connected it opens the page, but it changes
+nothing unless asked.
+
+**Its version is the Fluency UI version it describes**, so 0.6.3 covers UI 0.6.3. The site's own version is
+at the bottom of its Profile page, and the skill warns when the two differ. It explains
+how to use the portal, not how Fluency is built, and sends suspected problems to Fluency support.
+
+**Try:**
+- "where do I set up Slack alerts in Fluency?"
+- "take me to the open high priority tickets"
+- "what's the difference between Assets and Resources?"
+- "I can't see the Admin console"
 
 ---
 
