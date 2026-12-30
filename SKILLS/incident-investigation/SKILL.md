@@ -1225,6 +1225,18 @@ It is not saved to a file. An unbounded 30-day directory audit for one admin ret
   datetime("..."))` — this engine rejects an unquoted `datetime(2026-...)`. `timestamp`
   is epoch ms on `Office365` but empty on `AzureSigninLogs`; use `TimeGenerated` there.
   `IsInteractive` is a string (`"true"`).
+- **Two time mistakes return a wrong answer with no error.** Filtering on the wrong time
+  column: on `Office365` a `TimeGenerated` filter found about 1% of the period's rows. And
+  a query without a plain lower bound: several `between` windows joined with `or` search
+  only the last 24 hours, so put `| where TimeGenerated > datetime("...")`, earlier than
+  all of them, first. Both are in `ingext-kql`, "Default time range".
+- **Read a password outcome from the unpacked step, with `==`.** `contains` ignores case
+  and matches inside words, so `AuthenticationDetails contains "Correct password"` also
+  matches "Incorrect password". On one tenant fewer than a third of the sign-ins it found
+  had a correct password. A closure built on it reports a stolen password that was never
+  stolen. Use `password_outcomes.kql` for a list of addresses and `signin_detail.kql` for
+  one user. In your own query, `mv-expand` the JSON and test
+  `tostring(step.authenticationStepResultDetail) == "Correct password"`.
 - **Never cut a list column short.** `substring()` on a column that holds a list
   (`Folders`, `AffectedItems`, `TargetResources`, `AuthenticationDetails`) drops the
   entries past the cut and leaves no sign that any were there. One `MailItemsAccessed`

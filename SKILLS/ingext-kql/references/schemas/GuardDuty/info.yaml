@@ -728,8 +728,8 @@ fields:
             is a second anomaly the Title never mentions.
 
       The ASN strings are formatted "asnNumber: <n> asnOrg: <name>" and several
-      are concatenated without a separator, so parse them with extract_all
-      rather than split.
+      are concatenated without a separator, so split on the label "asnNumber: "
+      (the first element is empty). The engine has no extract_all.
 
   # ==========================================
   # EVIDENCE / RUNTIME / MALWARE / EXTENDED THREAT DETECTION

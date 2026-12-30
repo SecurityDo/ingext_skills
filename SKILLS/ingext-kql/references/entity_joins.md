@@ -72,10 +72,11 @@ reports.
 joined on equality. Cross join on a constant key and keep rows where the event value starts with the prefix.
 Aggregate the events down first so the cross join stays small.
 
-Intended use — AWS API calls that are change actions (parses; `titan`'s CloudTrail returned no rows):
+Intended use — AWS API calls that are change actions (not yet run with data: an earlier version
+returned no rows, but it filtered on `TimeGenerated`, and CloudTrail's time column is `timestamp`):
 ```
 CloudTrail
-| where TimeGenerated > ago(1d)
+| where timestamp > ago(1d)
 | summarize Events = count() by eventName
 | extend k = 1
 | join kind=inner (ENTITY_AWS_Change_Actions | extend k = 1) on k

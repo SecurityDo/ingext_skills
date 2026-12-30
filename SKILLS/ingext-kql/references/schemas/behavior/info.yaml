@@ -11,7 +11,7 @@ fields:
   # ==========================================
   - name: timestamp
     type: DateTime
-    description: "Event timestamp (UTC), normalized to epoch milliseconds. converted from the field CreationTime. Primary time column for range filters (e.g. where TimeGenerated > ago(1d))."
+    description: "Event timestamp (UTC), normalized to epoch milliseconds. converted from the field CreationTime. Primary time column for range filters (e.g. where timestamp > ago(1d))."
     applicableWorkloads: ["All"]
 
   - name: size
