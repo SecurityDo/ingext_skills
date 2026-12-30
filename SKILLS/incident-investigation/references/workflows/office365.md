@@ -246,6 +246,21 @@ role (`user_registration.kql`), check the policies scoped by
 Never write a sentence about how the tenant's Conditional Access works without this
 query's result behind it.
 
+**Did anyone at these addresses have a working password?** When the ticket has addresses
+you could not explain, or one address tried many accounts, run
+`assets/queries/password_outcomes.kql` over them. It counts authentication steps per
+address, result code and password outcome, across every account, in `{WFROM}`..`{WTO}`.
+
+- `passwordCorrect` true: whoever signed in there knew the password, even when MFA or
+  Conditional Access then stopped the sign-in. List those accounts with a query of your
+  own (the same `mv-expand` and `==` test, grouped by `UserPrincipalName`), then read each
+  with `signin_detail.kql`: it may be the account's own user on a new network.
+- "Incorrect password" and similar: a wrong password on that step.
+- An empty outcome or "Other": the log does not say. Report it as unknown, not as wrong.
+  The same goes for an address that has sign-ins in the window but no row here.
+- No correct password at all is a negative, so it needs its control: run the query on an
+  address and window where `signin_detail.kql` shows `Correct password`.
+
 ## 3a′ — Trace the session (stolen-session and token alerts) — *workspace*
 
 A "stolen session cookie", "anomalous token" or "Azure AD threat intelligence" alert is
