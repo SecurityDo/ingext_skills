@@ -6,6 +6,9 @@ closure report. Worked examples in `assets/examples/`:
 - `sendas_admin_closure.json`: a multi-day admin incident. It uses `base_rate`.
 - `credential_policy_closure.json`: a single-event incident. It uses `timeline`.
 
+**Only when `appendix` is on:** its extra fields and its own example are in `references/query_log.md`.
+Otherwise don't use `session_takeover_appendix_closure.json`: most of it is the query log.
+
 Inline markup in any text field: `**bold**`, `*italic*`, `` `code` ``. Everything else
 is escaped.
 

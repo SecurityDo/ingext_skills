@@ -1,6 +1,6 @@
 ---
 name: incident-investigation
-version: 1.6.23
+version: 1.7.0
 description: >-
   Investigate an escalated Fluency/Ingext behavior incident and close it with a verdict and
   evidence. Use whenever the user hands over a behavior incident or ticket id, an AI-assist
@@ -138,10 +138,23 @@ inventory lookup is a gap until something shows the table is readable.
 | target | the connector **and** the single tenant account — the only account this run may touch | `Develop` / `contoso` |
 | ticket **or** entity | a behavior-summary id (step 1, case 1) or the key the incident is on — username, asset or IP (case 2) | `asset_corp-ws101_20260924`, `user@corp.com` |
 | window | epoch ms; default the last 30 days | `--from 1787246734000` |
+| appendix (optional) | `off` (the default) or `on`: the report ends with every search and lookup of the run, its exact query, and what it led to | "with an appendix", "show your queries", "log every search" |
 
 If the target account or connector is missing or ambiguous, ask — never pick one, and
 never fan out across accounts to find where the entity lives. If neither a ticket id nor an entity is given,
 ask for it. If the window is missing, use 30 days — shorter windows hide the baseline the whole procedure is measured against. Never use more than 30 days.
+
+**Settle `appendix` before the first call.** It is on only when the user asks for it, in words like
+those in the table; otherwise leave it off and don't ask. Asking for it also asks for the Step 6
+report. When it is on, read `references/query_log.md` now and follow it through every step:
+
+- **log each call right after it returns** (or right after a parallel batch) and before the next one,
+  from Step 0 on, including failed and empty calls and the calls a sub-skill makes;
+- **link each finding when you write it**: `ref` on the report row, `led_to` and `record` on the
+  log entry.
+
+If it is asked for partway or afterwards, that file says how to backfill. When it is off, none of
+this applies.
 
 ## Step 0 — Point at the right tenant, and prove it
 
@@ -1037,6 +1050,10 @@ incident's shape (both are anonymised):
 - `assets/examples/credential_policy_closure.json` — a single event or transaction
   (`timeline`).
 
+**Only when `appendix` is on**, also read `assets/examples/session_takeover_appendix_closure.json`,
+a confirmed account takeover with the query log. Otherwise don't open or copy it, whatever the
+incident: most of it is the log.
+
 ```bash
 python3 scripts/render_closure.py closure.json \
     -o <account>-<entity>-<YYYY-MM-DD>-closure.html
@@ -1060,7 +1077,7 @@ in the `SecurityDo/ingext_skills` repo; do not hand-write a substitute report.
 **Section order**, fixed by the renderer, each mapped to a step above: title + lede →
 verdict box (step 5: icon and headline, text, action, impact and respond) → metadata grid (step 1) → response (the recommended actions, then what has been done; step 5) or just the recommendation bullets (icons, main text in bold) → "N grounds for escalation, tested"
 (steps 1, 3, 4) → a vertical timeline for a single event (step 4) → base-rate table when the base rate is above one
-(step 2) → what did not happen (the step-3 workflow's negatives) → callouts → evidence → footer.
+(step 2) → what did not happen (the step-3 workflow's negatives) → callouts → evidence → the query-log appendix, on a new page, when `appendix` is on → footer.
 
 **Fill rules.**
 
@@ -1113,6 +1130,13 @@ verdict box (step 5: icon and headline, text, action, impact and respond) → me
   name>` only." (The chat closure in step 5 still names connector and account; the
   report does not.)
 
+- **With `appendix` on, the log builds the appendix.** Run `scripts/call_log.py merge`, never write
+  the block by hand, and settle its warnings. The rules above hold there too: this account only, no
+  connector name, no risk scores. Render two copies: one with the appendix for the SOC, and one with
+  `--no-appendix` for the customer. The appendix can name staff or show a finding the customer
+  hasn't been told about, so say that a person must review that copy before it leaves the SOC
+  (`references/query_log.md`).
+
 **Deliver it.** Render into the working directory, open it once (or take a screenshot)
 to check the layout, then send the file with the session's file tool; when a folder of
 the user's is connected, save it there. The page loads Google Fonts when online and
@@ -1127,10 +1151,12 @@ to the verdict and the one action — do not paste the report back into chat.
 | `scripts/summary_digest.py` | Daily history for one entity, the AI-assist verdict, and the `--rule` base-rate census |
 | `scripts/kql_rows.py` | Reads `ingext kql --output` JSON, dedupes, `--count` a column |
 | `scripts/render_closure.py` | Step 6: renders a closure JSON into the Fluency-branded HTML report; validates required sections |
+| `scripts/call_log.py` | With `appendix` on: logs each call, links findings to calls, checks the log and merges it into the closure JSON |
+| `references/query_log.md` | With `appendix` on: what to log and when, linking, the extra closure fields, what never goes in, backfilling, runs without Python |
 | `assets/closure_schema.md` | Step 6: field reference for the closure JSON |
-| `assets/examples/*.json` | Step 6: anonymised worked closures (multi-day admin, single event) |
+| `assets/examples/*.json` | Step 6: anonymised worked closures (multi-day admin, single event; `session_takeover_appendix_closure.json` only with `appendix` on) |
 
-The three scripts exist for the CLI path. On the MCP path `behavior_summary_search`
+The first three scripts exist for the CLI path. On the MCP path `behavior_summary_search`
 returns the documents directly, so only `summary_digest.py` still earns its place —
 feed it the `documents` array. `ingext_json.py` is unnecessary there: it exists solely
 to recover a JSON body from a debug log, and MCP returns one.
