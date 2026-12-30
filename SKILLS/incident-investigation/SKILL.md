@@ -1043,14 +1043,16 @@ customer a report", "give me the HTML".
 **How it is built.** The report is rendered from a JSON file by
 `scripts/render_closure.py`; never hand-write it as free-form HTML. Fields are
 documented in `assets/closure_schema.md`. Start from the example that matches the
-incident's shape (all are anonymised):
+incident's shape (both are anonymised):
 
 - `assets/examples/sendas_admin_closure.json` — a multi-day incident with a peer
   census (`base_rate`).
 - `assets/examples/credential_policy_closure.json` — a single event or transaction
   (`timeline`).
-- `assets/examples/session_takeover_appendix_closure.json` — a confirmed account takeover
-  (`entry`) with the query-log `appendix`.
+
+**Only when `appendix` is on**, also read `assets/examples/session_takeover_appendix_closure.json`,
+a confirmed account takeover with the query log. Otherwise don't open or copy it, whatever the
+incident: most of it is the log.
 
 ```bash
 python3 scripts/render_closure.py closure.json \
@@ -1150,9 +1152,9 @@ to the verdict and the one action — do not paste the report back into chat.
 | `scripts/kql_rows.py` | Reads `ingext kql --output` JSON, dedupes, `--count` a column |
 | `scripts/render_closure.py` | Step 6: renders a closure JSON into the Fluency-branded HTML report; validates required sections |
 | `scripts/call_log.py` | With `appendix` on: logs each call, links findings to calls, checks the log and merges it into the closure JSON |
-| `references/query_log.md` | With `appendix` on: what to log and when, linking, what never goes in, backfilling, runs without Python |
+| `references/query_log.md` | With `appendix` on: what to log and when, linking, the extra closure fields, what never goes in, backfilling, runs without Python |
 | `assets/closure_schema.md` | Step 6: field reference for the closure JSON |
-| `assets/examples/*.json` | Step 6: anonymised worked closures (multi-day admin, single event, account takeover with an appendix) |
+| `assets/examples/*.json` | Step 6: anonymised worked closures (multi-day admin, single event; `session_takeover_appendix_closure.json` only with `appendix` on) |
 
 The first three scripts exist for the CLI path. On the MCP path `behavior_summary_search`
 returns the documents directly, so only `summary_digest.py` still earns its place —
